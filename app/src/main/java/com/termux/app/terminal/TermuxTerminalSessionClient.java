@@ -280,6 +280,7 @@ public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase
         // be stale, like current session not selected or scrolled to.
         checkAndScrollToSession(session);
         updateBackgroundColor();
+        com.termux.app.terminal.io.TermuxTerminalExtraKeys.syncScrollKeyState(mActivity);
     }
 
     void notifyOfSessionChange() {

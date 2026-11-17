@@ -30,7 +30,7 @@ android {
         applicationId "com.termux"
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
-        versionCode 1002
+        versionCode 1007
         versionName "0.118.3"
 
         if (appVersionName) versionName = appVersionName
@@ -69,10 +69,30 @@ android {
             storePassword 'xrj45yWGLbsO7W0v'
             keyPassword 'xrj45yWGLbsO7W0v'
         }
+        release {
+            def ksPropsFile = file(System.getenv("TERMUX_KEYSTORE_PROPERTIES") ?: "${rootProject.projectDir}/../termux-signing/keystore.properties")
+            if (!ksPropsFile.exists()) ksPropsFile = rootProject.file("keystore.properties")
+            if (ksPropsFile.exists()) {
+                def ksProps = new Properties()
+                ksPropsFile.withInputStream { ksProps.load(it) }
+                def rawStorePath = ksProps.getProperty("storeFile")
+                def sf = new File(rawStorePath)
+                if (!sf.isAbsolute()) sf = new File(ksPropsFile.parentFile, rawStorePath)
+                storeFile sf
+                storePassword ksProps.getProperty("storePassword")
+                keyAlias ksProps.getProperty("keyAlias")
+                keyPassword ksProps.getProperty("keyPassword")
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled true
             shrinkResources false // Reproducible builds
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

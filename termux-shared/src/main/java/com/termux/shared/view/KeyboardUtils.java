@@ -122,8 +122,14 @@ public class KeyboardUtils {
         if (activity != null && activity.getWindow() != null) {
             WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
             if (insets != null) {
-                WindowInsetsCompat insetsCompat = WindowInsetsCompat.toWindowInsetsCompat(insets);
-                if (insetsCompat.isVisible(WindowInsetsCompat.Type.ime())) {
+                boolean visible;
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    visible = insets.isVisible(WindowInsets.Type.ime());
+                } else {
+                    int rootH = activity.getWindow().getDecorView().getHeight();
+                    visible = rootH > 0 && insets.getSystemWindowInsetBottom() > rootH / 6;
+                }
+                if (visible) {
                     Logger.logVerbose(LOG_TAG, "Soft keyboard visible");
                     return true;
                 }

@@ -560,10 +560,12 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
     @SuppressLint("RtlHardcoded")
     @Override
     public void onBackPressed() {
-        if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
+        if (mTerminalView != null && mTerminalView.isSelectingText()) {
+            mTerminalView.stopTextSelectionMode();
+        } else if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
             getDrawer().closeDrawers();
         } else {
-            finishActivityIfNotFinishing();
+            getDrawer().openDrawer(Gravity.LEFT);
         }
     }
 
@@ -888,6 +890,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
             if (mExtraKeysView != null) {
                 mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
                 mExtraKeysView.reload(mProperties.getExtraKeysInfo());
+                com.termux.app.terminal.io.TermuxTerminalExtraKeys.syncScrollKeyState(this);
             }
         }
 
