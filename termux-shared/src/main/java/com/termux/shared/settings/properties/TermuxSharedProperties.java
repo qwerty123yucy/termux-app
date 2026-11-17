@@ -539,6 +539,10 @@ public abstract class TermuxSharedProperties {
         return (boolean) getInternalPropertyValue(TermuxPropertyConstants.KEY_USE_BLACK_UI, true);
     }
 
+    public boolean shouldSoftKeyboardPanMainScreen() {
+        return (boolean) getInternalPropertyValue(TermuxPropertyConstants.KEY_SOFT_KEYBOARD_PAN_MAIN_SCREEN, true);
+    }
+
     public boolean isUsingCtrlSpaceWorkaround() {
         return (boolean) getInternalPropertyValue(TermuxPropertyConstants.KEY_USE_CTRL_SPACE_WORKAROUND, true);
     }

@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Canvas;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -25,7 +26,9 @@ import android.view.Menu;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityManager;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
@@ -66,12 +69,18 @@ public final class TerminalView extends View {
     public static final int TERMINAL_CURSOR_BLINK_RATE_MIN = 100;
     public static final int TERMINAL_CURSOR_BLINK_RATE_MAX = 2000;
 
-    /** The top row of text to display. Ranges from -activeTranscriptRows to 0. */
+    /** The top row of text to display. Ranges from -activeTranscriptRows to mEmulator.getMaxTopRow(). */
     int mTopRow;
     /** Sub-row pixel shift (`0 <= mSubRowOffsetPixels < mFontLineSpacing`) for smooth pixel scrolling. */
     float mSubRowOffsetPixels;
-    /** Continuous vertical scroll offset in pixels relative to bottom (`<= 0`). */
+    /** Continuous vertical scroll offset in pixels relative to screen top. */
     float mScrollPixels;
+    private boolean mSoftKeyboardPansMainScreen;
+    private int mUnobscuredRootWidth;
+    private int mUnobscuredRootHeight;
+    private int mUnobscuredViewHeight;
+    private int mLayoutRows;
+    private int mVisibleRows;
     int[] mDefaultSelectors = new int[]{-1,-1,-1,-1};
 
     float mScaleFactor = 1.f;
@@ -241,7 +250,8 @@ public final class TerminalView extends View {
                 } else {
                     final int lineSpacing = mRenderer.mFontLineSpacing;
                     final float minScrollPx = -(float) mEmulator.getScreen().getActiveTranscriptRows() * lineSpacing;
-                    if ((velocityPx > 0 && (mEmulator.isFollowingOutput() || mScrollPixels >= -0.5f))
+                    final float maxScrollPx = (float) mEmulator.getMaxTopRow() * lineSpacing;
+                    if ((velocityPx > 0 && (mEmulator.isFollowingOutput() || mScrollPixels >= maxScrollPx - 0.5f))
                         || (velocityPx < 0 && mScrollPixels <= minScrollPx + 0.5f)) {
                         return true;
                     }
@@ -307,6 +317,17 @@ public final class TerminalView extends View {
      */
     public void setIsTerminalViewKeyLoggingEnabled(boolean value) {
         TERMINAL_VIEW_KEY_LOGGING_ENABLED = value;
+    }
+
+    /**
+     * Configure whether opening the soft keyboard pans the main-screen viewport instead of resizing PTY rows.
+     */
+    public void setSoftKeyboardPansMainScreen(boolean enabled) {
+        if (mSoftKeyboardPansMainScreen != enabled) {
+            mSoftKeyboardPansMainScreen = enabled;
+            mUnobscuredViewHeight = 0;
+            updateSize();
+        }
     }
 
 
@@ -498,7 +519,8 @@ public final class TerminalView extends View {
                 applyUserScrollDelta(dy);
                 final int lineSpacing = mRenderer.mFontLineSpacing;
                 final float minScrollPx = -(float) mEmulator.getScreen().getActiveTranscriptRows() * lineSpacing;
-                if ((dy > 0 && (mEmulator.isFollowingOutput() || mScrollPixels >= -0.5f))
+                final float maxScrollPx = (float) mEmulator.getMaxTopRow() * lineSpacing;
+                if ((dy > 0 && (mEmulator.isFollowingOutput() || mScrollPixels >= maxScrollPx - 0.5f))
                     || (dy < 0 && mScrollPixels <= minScrollPx + 0.5f)) {
                     mScroller.forceFinished(true);
                 }
@@ -514,13 +536,16 @@ public final class TerminalView extends View {
     @Override
     protected int computeVerticalScrollRange() {
         if (mEmulator == null || mRenderer == null) return 1;
-        return Math.max(1, mEmulator.getScreen().getActiveRows() * mRenderer.mFontLineSpacing);
+        int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
+        int visRows = mEmulator.getVisualRows();
+        int maxTopRow = mEmulator.getMaxTopRow();
+        return Math.max(1, (rowsInHistory + maxTopRow + visRows) * mRenderer.mFontLineSpacing);
     }
 
     @Override
     protected int computeVerticalScrollExtent() {
         if (mEmulator == null || mRenderer == null) return 1;
-        return Math.max(1, mEmulator.mRows * mRenderer.mFontLineSpacing);
+        return Math.max(1, mEmulator.getVisualRows() * mRenderer.mFontLineSpacing);
     }
 
     @Override
@@ -537,6 +562,14 @@ public final class TerminalView extends View {
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) return;
 
+        if (mSoftKeyboardPansMainScreen) {
+            int desiredPtyRows = mEmulator.isAlternateBufferActive() ? mVisibleRows : mLayoutRows;
+            if (desiredPtyRows >= 4 && desiredPtyRows != mEmulator.mRows) {
+                updateSize();
+                if (mEmulator == null) return;
+            }
+        }
+
         int rowShift = mEmulator.getScrollCounter();
         if (rowShift > 0) {
             if (isSelectingText()) {
@@ -546,11 +579,11 @@ public final class TerminalView extends View {
                 } else {
                     decrementYTextSelectionCursors(rowShift);
                     if (mEmulator.isFollowingOutput()) {
-                        mEmulator.freezeViewportAtOffset(-rowShift);
+                        mEmulator.freezeViewportAtOffset(mEmulator.getMaxTopRow() - rowShift);
                     }
                 }
             } else if (skipScrolling && mEmulator.isFollowingOutput()) {
-                mEmulator.freezeViewportAtOffset(-rowShift);
+                mEmulator.freezeViewportAtOffset(mEmulator.getMaxTopRow() - rowShift);
             }
         }
         mEmulator.clearScrollCounter();
@@ -608,9 +641,9 @@ public final class TerminalView extends View {
      */
     public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
         int column = (int) (event.getX() / mRenderer.mFontWidth);
-        float y = event.getY() + (relativeToScroll ? mSubRowOffsetPixels : 0f);
+        float y = event.getY() + ((relativeToScroll || mTopRow > 0) ? mSubRowOffsetPixels : 0f);
         int row = (int) ((y - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
-        if (relativeToScroll) {
+        if (relativeToScroll || mTopRow > 0) {
             row += mTopRow;
         }
         return new int[] { column, row };
@@ -1016,10 +1049,13 @@ public final class TerminalView extends View {
     }
 
     private void snapToBottomOnInputIfUnlocked() {
-        if (mEmulator != null && !mEmulator.isAutoScrollDisabled() && mScrollPixels < 0f) {
-            mScroller.forceFinished(true);
-            applyScrollPixels(0f, true);
-            invalidate();
+        if (mEmulator != null && mRenderer != null && !mEmulator.isAutoScrollDisabled()) {
+            float bottomPx = (float) mEmulator.getMaxTopRow() * mRenderer.mFontLineSpacing;
+            if (mScrollPixels < bottomPx - 0.5f) {
+                mScroller.forceFinished(true);
+                applyScrollPixels(bottomPx, true);
+                invalidate();
+            }
         }
     }
 
@@ -1034,7 +1070,8 @@ public final class TerminalView extends View {
                 if (shiftDown) {
                     long time = SystemClock.uptimeMillis();
                     MotionEvent motionEvent = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 0, 0, 0);
-                    doScroll(motionEvent, keyCode == KeyEvent.KEYCODE_PAGE_UP ? -mEmulator.mRows : mEmulator.mRows);
+                    int pageRows = mEmulator.getVisualRows();
+                    doScroll(motionEvent, keyCode == KeyEvent.KEYCODE_PAGE_UP ? -pageRows : pageRows);
                     motionEvent.recycle();
                     return true;
                 }
@@ -1079,20 +1116,115 @@ public final class TerminalView extends View {
         updateSize();
     }
 
+    /** Notify that surrounding non-IME chrome (e.g. extra-keys toolbar) changed height/visibility. */
+    public void onToolbarGeometryChanged() {
+        mUnobscuredViewHeight = 0;
+    }
+
+    private int resolveLayoutHeight(int viewWidth, int viewHeight) {
+        if (!mSoftKeyboardPansMainScreen) {
+            return viewHeight;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Context ctx = getContext();
+            while (ctx instanceof ContextWrapper && !(ctx instanceof Activity)) {
+                ctx = ((ContextWrapper) ctx).getBaseContext();
+            }
+            if (ctx instanceof Activity && ((Activity) ctx).isInMultiWindowMode()) {
+                mUnobscuredViewHeight = 0;
+                return viewHeight;
+            }
+        }
+
+        View rootView = getRootView();
+        int rootW = (rootView != null && rootView.getWidth() > 0) ? rootView.getWidth() : viewWidth;
+        int rootH = (rootView != null && rootView.getHeight() > 0) ? rootView.getHeight() : viewHeight;
+
+        boolean imeActive = false;
+        int imeShrinkPx = 0;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            WindowInsets rootInsets = getRootWindowInsets();
+            if (rootInsets != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    boolean imeVis = rootInsets.isVisible(WindowInsets.Type.ime());
+                    int imeBottom = rootInsets.getInsets(WindowInsets.Type.ime()).bottom;
+                    int navBottom = rootInsets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                    imeShrinkPx = Math.max(0, imeBottom - navBottom);
+                    imeActive = imeVis || imeBottom > 0;
+                } else {
+                    int bottomInset = rootInsets.getSystemWindowInsetBottom();
+                    if (rootH > 0 && bottomInset > rootH / 6) {
+                        imeActive = true;
+                        imeShrinkPx = bottomInset;
+                    }
+                }
+            }
+        }
+
+        int rootExtraBottomMargin = 0;
+        if (rootView instanceof ViewGroup) {
+            View contentRoot = rootView.findViewById(android.R.id.content);
+            if (contentRoot instanceof ViewGroup && ((ViewGroup) contentRoot).getChildCount() > 0) {
+                View appRoot = ((ViewGroup) contentRoot).getChildAt(0);
+                if (appRoot.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                    rootExtraBottomMargin = Math.max(0, ((ViewGroup.MarginLayoutParams) appRoot.getLayoutParams()).bottomMargin);
+                }
+            }
+        }
+        if (rootExtraBottomMargin > 0) {
+            imeActive = true;
+        }
+
+        boolean sameWindowGeometry = (rootW == mUnobscuredRootWidth && rootH == mUnobscuredRootHeight);
+        if (!imeActive) {
+            mUnobscuredRootWidth = rootW;
+            mUnobscuredRootHeight = rootH;
+            mUnobscuredViewHeight = viewHeight;
+            return viewHeight;
+        }
+
+        if (sameWindowGeometry && mUnobscuredViewHeight >= viewHeight) {
+            return mUnobscuredViewHeight;
+        }
+
+        int estimated = viewHeight + Math.max(imeShrinkPx, rootExtraBottomMargin);
+        if (rootH >= viewHeight) {
+            estimated = Math.min(rootH, estimated);
+        }
+        mUnobscuredRootWidth = rootW;
+        mUnobscuredRootHeight = rootH;
+        mUnobscuredViewHeight = Math.max(viewHeight, estimated);
+        return mUnobscuredViewHeight;
+    }
+
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
         int viewWidth = getWidth();
         int viewHeight = getHeight();
-        if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
+        if (viewWidth == 0 || viewHeight == 0 || mTermSession == null || mRenderer == null) return;
 
+        int layoutHeight = resolveLayoutHeight(viewWidth, viewHeight);
         // Set to 80 and 24 if you want to enable vttest.
         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
-        int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+        int visibleRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+        int layoutRows = mSoftKeyboardPansMainScreen ?
+            Math.max(visibleRows, (layoutHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing) :
+            visibleRows;
 
-        if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+        mVisibleRows = visibleRows;
+        mLayoutRows = layoutRows;
+
+        TerminalEmulator sessionEmulator = mTermSession.getEmulator();
+        boolean altActive = mSoftKeyboardPansMainScreen && sessionEmulator != null && sessionEmulator.isAlternateBufferActive();
+        int targetPtyRows = altActive ? visibleRows : layoutRows;
+
+        if (sessionEmulator == null || mEmulator != sessionEmulator || (newColumns != sessionEmulator.mColumns || targetPtyRows != sessionEmulator.mRows)) {
             mScroller.forceFinished(true);
-            mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
+            mTermSession.updateSize(newColumns, targetPtyRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
             mEmulator = mTermSession.getEmulator();
+            if (mEmulator != null) {
+                mEmulator.setVisualRows(visibleRows);
+            }
             mClient.onEmulatorSet();
 
             // Update mTerminalCursorBlinkerRunnable inner class mEmulator on session change
@@ -1101,6 +1233,12 @@ public final class TerminalView extends View {
 
             syncViewportFromEmulator();
 
+            scrollTo(0, 0);
+            invalidate();
+        } else if (visibleRows != mEmulator.getVisualRows()) {
+            mScroller.forceFinished(true);
+            mEmulator.setVisualRows(visibleRows);
+            syncViewportFromEmulator();
             scrollTo(0, 0);
             invalidate();
         }
@@ -1129,7 +1267,7 @@ public final class TerminalView extends View {
     }
 
     private CharSequence getText() {
-        return mEmulator.getScreen().getSelectedText(0, mTopRow, mEmulator.mColumns, mTopRow + mEmulator.mRows);
+        return mEmulator.getScreen().getSelectedText(0, mTopRow, mEmulator.mColumns, mTopRow + mEmulator.getVisualRows());
     }
 
     public int getCursorX(float x) {
@@ -1186,23 +1324,24 @@ public final class TerminalView extends View {
     private void applyUserScrollDelta(float deltaPx) {
         if (mEmulator == null || mRenderer == null || mRenderer.mFontLineSpacing <= 0 || deltaPx == 0f) return;
         final int lineSpacing = mRenderer.mFontLineSpacing;
+        final float maxScrollPx = (float) mEmulator.getMaxTopRow() * lineSpacing;
 
         if (mEmulator.isFollowingOutput()) {
             if (deltaPx >= 0f) {
                 mUnpinDragAccumulatorPx = 0f;
-                applyScrollPixels(0f, true);
+                applyScrollPixels(maxScrollPx, true);
                 return;
             }
             mUnpinDragAccumulatorPx += (-deltaPx);
             float unpinThreshold = Math.max((float) mTouchSlop, 0.4f * lineSpacing);
             if (mUnpinDragAccumulatorPx < unpinThreshold) {
                 // Ignore minor upward touch lift-off jitter while pinned to bottom
-                applyScrollPixels(0f, false);
+                applyScrollPixels(maxScrollPx, false);
                 return;
             }
             float initialOffsetPx = mUnpinDragAccumulatorPx - unpinThreshold;
             mUnpinDragAccumulatorPx = 0f;
-            applyScrollPixels(-Math.max(1f, initialOffsetPx), true);
+            applyScrollPixels(maxScrollPx - Math.max(1f, initialOffsetPx), true);
             return;
         }
 
@@ -1212,7 +1351,7 @@ public final class TerminalView extends View {
         if (deltaPx > 0f && !mEmulator.isAutoScrollDisabled()) {
             boolean streaming = mEmulator.hasRecentOutputScroll(250_000_000L);
             float catchZonePx = (streaming ? 1.5f : 0.35f) * lineSpacing;
-            if (nextPx >= -catchZonePx) {
+            if (nextPx >= maxScrollPx - catchZonePx) {
                 mScroller.forceFinished(true);
                 mEmulator.pinViewportToBottom();
                 syncViewportFromEmulator();
@@ -1231,13 +1370,15 @@ public final class TerminalView extends View {
         }
         final int lineSpacing = mRenderer.mFontLineSpacing;
         final int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
+        final int maxTopRow = mEmulator.getMaxTopRow();
         final float minScrollPx = -(float) rowsInHistory * lineSpacing;
-        float clampedPx = Math.max(minScrollPx, Math.min(0f, scrollPx));
-        if (clampedPx > -0.5f) clampedPx = 0f;
+        final float maxScrollPx = (float) maxTopRow * lineSpacing;
+        float clampedPx = Math.max(minScrollPx, Math.min(maxScrollPx, scrollPx));
+        if (Math.abs(clampedPx - maxScrollPx) < 0.5f) clampedPx = maxScrollPx;
 
         mScrollPixels = clampedPx;
-        if (clampedPx == 0f) {
-            mTopRow = 0;
+        if (clampedPx == maxScrollPx) {
+            mTopRow = maxTopRow;
             mSubRowOffsetPixels = 0f;
         } else {
             mTopRow = (int) Math.floor((double) clampedPx / lineSpacing);

@@ -84,6 +84,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      * Should be called when mActivity.onCreate() is called
      */
     public void onCreate() {
+        applySoftKeyboardPanProperty();
         mActivity.getTerminalView().setTextSize(mActivity.getPreferences().getFontSize());
         mActivity.getTerminalView().setKeepScreenOn(mActivity.getPreferences().shouldKeepScreenOn());
     }
@@ -133,11 +134,20 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      * Should be called when mActivity.reloadActivityStyling() is called
      */
     public void onReload() {
+        applySoftKeyboardPanProperty();
+
         // Show the soft keyboard if required
         setSoftKeyboardState(false, true);
 
         // Start terminal cursor blinking if enabled
         setTerminalCursorBlinkerState(true);
+    }
+
+    private void applySoftKeyboardPanProperty() {
+        if (mActivity.getTerminalView() != null && mActivity.getProperties() != null) {
+            mActivity.getTerminalView().setSoftKeyboardPansMainScreen(
+                mActivity.getProperties().shouldSoftKeyboardPanMainScreen());
+        }
     }
 
     /**

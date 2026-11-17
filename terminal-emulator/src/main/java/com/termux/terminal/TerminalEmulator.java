@@ -142,6 +142,9 @@ public final class TerminalEmulator {
     /** The number of character rows and columns in the terminal screen. */
     public int mRows, mColumns;
 
+    /** Visible character rows in the current visual viewport (may be smaller than {@link #mRows} when IME is open). */
+    private int mVisualRows;
+
     /** Size of a terminal cell in pixels. */
     private int mCellWidthPixels, mCellHeightPixels;
 
@@ -348,6 +351,7 @@ public final class TerminalEmulator {
         mAltBuffer = new TerminalBuffer(columns, rows, rows);
         mClient = client;
         mRows = rows;
+        mVisualRows = rows;
         mColumns = columns;
         mCellWidthPixels = cellWidthPixels;
         mCellHeightPixels = cellHeightPixels;
@@ -411,6 +415,9 @@ public final class TerminalEmulator {
         }
 
         if (mRows != rows) {
+            if (mVisualRows == mRows || mVisualRows > rows) {
+                mVisualRows = rows;
+            }
             mRows = rows;
             mTopMargin = 0;
             mBottomMargin = mRows;
@@ -437,18 +444,21 @@ public final class TerminalEmulator {
             double currentOffset = mAnchoredDocRow - mMainBuffer.getBaseAbsoluteRow();
             int oldAnchorRow = (int) Math.floor(currentOffset);
             double subRowFraction = currentOffset - oldAnchorRow;
-            int[] anchor = {Math.max(-mMainBuffer.getActiveTranscriptRows(), Math.min(0, oldAnchorRow))};
+            int[] anchor = {Math.max(-mMainBuffer.getActiveTranscriptRows(), Math.min(mRows - 1, oldAnchorRow))};
             mMainBuffer.resize(mColumns, mRows, newTotalRows, cursor, getStyle(), false, anchor);
-            double newOffset = Math.min(0.0, anchor[0] + subRowFraction);
+            mCursorCol = cursor[0];
+            mCursorRow = cursor[1];
+            int newMaxTopRow = getMaxTopRow();
+            double newOffset = Math.min((double) newMaxTopRow, anchor[0] + subRowFraction);
             mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + newOffset;
-            if (newOffset >= -0.15 && !mAutoScrollDisabled) {
+            if (newOffset >= newMaxTopRow - 0.15 && !mAutoScrollDisabled) {
                 mFollowOutput = true;
             }
         } else {
             mScreen.resize(mColumns, mRows, newTotalRows, cursor, getStyle(), isAlternateBufferActive());
+            mCursorCol = cursor[0];
+            mCursorRow = cursor[1];
         }
-        mCursorCol = cursor[0];
-        mCursorRow = cursor[1];
     }
 
     public int getCursorRow() {
@@ -1645,7 +1655,7 @@ public final class TerminalEmulator {
                             if (!mAutoScrollDisabled) {
                                 pinViewportToBottom();
                             } else {
-                                mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow();
+                                mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + getMaxTopRow();
                             }
                         }
                         break;
@@ -2599,6 +2609,23 @@ public final class TerminalEmulator {
         return Math.max(1L, (remainingNs + 999_999L) / 1_000_000L);
     }
 
+    public void setVisualRows(int visualRows) {
+        mVisualRows = Math.max(2, Math.min(mRows, visualRows));
+    }
+
+    public int getVisualRows() {
+        return isAlternateBufferActive() ? mRows : Math.max(2, Math.min(mRows, mVisualRows));
+    }
+
+    public int getMaxTopRow() {
+        if (isAlternateBufferActive()) return 0;
+        int visRows = getVisualRows();
+        if (visRows >= mRows) return 0;
+        int lowestActiveRow = Math.max(mCursorRow, mMainBuffer.getLowestNonEmptyScreenRow());
+        int neededTopRow = lowestActiveRow - visRows + 1;
+        return Math.max(0, Math.min(mRows - visRows, neededTopRow));
+    }
+
     public boolean isFollowingOutput() {
         return mFollowOutput && !mAutoScrollDisabled;
     }
@@ -2615,7 +2642,7 @@ public final class TerminalEmulator {
         mAutoScrollDisabled = !mAutoScrollDisabled;
         if (mAutoScrollDisabled) {
             if (mFollowOutput) {
-                mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow();
+                mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + getMaxTopRow();
                 mFollowOutput = false;
             }
         } else {
@@ -2625,18 +2652,20 @@ public final class TerminalEmulator {
 
     public void pinViewportToBottom() {
         mFollowOutput = true;
-        mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow();
+        mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + getMaxTopRow();
     }
 
     public void freezeViewportAtOffset(double externalRowOffset) {
         mFollowOutput = false;
         int rowsInHistory = mMainBuffer.getActiveTranscriptRows();
-        double clamped = Math.max(-rowsInHistory, Math.min(0.0, externalRowOffset));
+        int maxTopRow = getMaxTopRow();
+        double clamped = Math.max(-rowsInHistory, Math.min((double) maxTopRow, externalRowOffset));
         mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + clamped;
     }
 
     public void setViewportOffset(double externalRowOffset) {
-        if (externalRowOffset >= -0.15 && !mAutoScrollDisabled) {
+        int maxTopRow = getMaxTopRow();
+        if (externalRowOffset >= maxTopRow - 0.15 && !mAutoScrollDisabled) {
             pinViewportToBottom();
         } else {
             freezeViewportAtOffset(externalRowOffset);
@@ -2645,14 +2674,15 @@ public final class TerminalEmulator {
 
     public double getViewportOffset() {
         if (isAlternateBufferActive()) return 0.0;
-        if (mFollowOutput && !mAutoScrollDisabled) return 0.0;
+        int maxTopRow = getMaxTopRow();
+        if (mFollowOutput && !mAutoScrollDisabled) return (double) maxTopRow;
         int rowsInHistory = mMainBuffer.getActiveTranscriptRows();
         double offset = mAnchoredDocRow - mMainBuffer.getBaseAbsoluteRow();
         if (offset < -rowsInHistory) {
             offset = -rowsInHistory;
             mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + offset;
-        } else if (offset > 0.0) {
-            return 0.0;
+        } else if (offset > maxTopRow) {
+            return (double) maxTopRow;
         }
         return offset;
     }

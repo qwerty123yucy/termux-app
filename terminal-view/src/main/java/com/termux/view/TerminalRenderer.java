@@ -63,9 +63,10 @@ public final class TerminalRenderer {
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, float subRowOffsetPx,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
-        final boolean hasSubRowOffset = subRowOffsetPx > 0.5f && topRow < 0;
+        final int visRows = mEmulator.getVisualRows();
+        final boolean hasSubRowOffset = subRowOffsetPx > 0.5f && topRow < mEmulator.getMaxTopRow();
         final int endRow = Math.min(mEmulator.mRows,
-            topRow + mEmulator.mRows + (hasSubRowOffset ? 1 : 0));
+            topRow + visRows + (hasSubRowOffset ? 1 : 0));
         final int columns = mEmulator.mColumns;
         final int cursorCol = mEmulator.getCursorCol();
         final int cursorRow = mEmulator.getCursorRow();
@@ -80,7 +81,7 @@ public final class TerminalRenderer {
         if (hasSubRowOffset) {
             canvas.save();
             int clipTop = Math.max(0, mFontLineSpacingAndAscent);
-            int clipBottom = mFontLineSpacingAndAscent + mEmulator.mRows * mFontLineSpacing;
+            int clipBottom = mFontLineSpacingAndAscent + visRows * mFontLineSpacing;
             canvas.clipRect(0, clipTop, canvas.getWidth(), clipBottom);
         }
 
