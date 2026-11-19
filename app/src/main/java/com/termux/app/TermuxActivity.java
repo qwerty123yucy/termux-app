@@ -139,6 +139,9 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
      */
     TermuxSessionsListViewController mTermuxSessionListViewController;
 
+    private DrawerLayout.DrawerListener mSessionsDrawerListener;
+    private boolean mSessionsDrawerVisible = false;
+
     /**
      * The {@link TermuxActivity} broadcast receiver for various things like terminal style configuration changes.
      */
@@ -356,6 +359,9 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         removeTermuxActivityRootViewGlobalLayoutListener();
 
         unregisterTermuxActivityBroadcastReceiever();
+        mSessionsDrawerVisible = false;
+        if (mTermuxSessionListViewController != null)
+            mTermuxSessionListViewController.stopAutoRefresh();
         getDrawer().closeDrawers();
     }
 
@@ -366,6 +372,16 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         Logger.logDebug(LOG_TAG, "onDestroy");
 
         if (mIsInvalidState) return;
+
+        DrawerLayout drawer = getDrawer();
+        if (drawer != null && mSessionsDrawerListener != null) {
+            drawer.removeDrawerListener(mSessionsDrawerListener);
+            mSessionsDrawerListener = null;
+        }
+        if (mTermuxSessionListViewController != null) {
+            mTermuxSessionListViewController.destroy();
+            mTermuxSessionListViewController = null;
+        }
 
         if (mTermuxService != null) {
             // Do not leave service and session clients with references to activity.
@@ -447,6 +463,9 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         // Sync active palette to all bound sessions (including sessions restored from background).
         mTermuxTerminalSessionClient.checkForColors(false);
         termuxSessionListNotifyUpdated();
+        if (mTermuxSessionListViewController != null) {
+            mTermuxSessionListViewController.refreshProcessInfoNow();
+        }
     }
 
     @Override
@@ -686,11 +705,54 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
     }
 
     private void setTermuxSessionsListView() {
+        if (mTermuxSessionListViewController != null) {
+            mTermuxSessionListViewController.destroy();
+        }
         ListView termuxSessionsListView = findViewById(R.id.terminal_sessions_list);
         mTermuxSessionListViewController = new TermuxSessionsListViewController(this, mTermuxService.getTermuxSessions());
         termuxSessionsListView.setAdapter(mTermuxSessionListViewController);
         termuxSessionsListView.setOnItemClickListener(mTermuxSessionListViewController);
         termuxSessionsListView.setOnItemLongClickListener(mTermuxSessionListViewController);
+
+        DrawerLayout drawer = getDrawer();
+        if (drawer != null) {
+            if (mSessionsDrawerListener != null) {
+                drawer.removeDrawerListener(mSessionsDrawerListener);
+            }
+            mSessionsDrawerListener = new DrawerLayout.SimpleDrawerListener() {
+                @Override
+                public void onDrawerSlide(@NonNull View drawerView, float slideOffset) {
+                    if (slideOffset > 0f && !mSessionsDrawerVisible) {
+                        mSessionsDrawerVisible = true;
+                        if (mTermuxSessionListViewController != null) {
+                            mTermuxSessionListViewController.refreshProcessInfoNow();
+                        }
+                    } else if (slideOffset == 0f && mSessionsDrawerVisible) {
+                        mSessionsDrawerVisible = false;
+                        if (mTermuxSessionListViewController != null) {
+                            mTermuxSessionListViewController.stopAutoRefresh();
+                        }
+                    }
+                }
+
+                @Override
+                public void onDrawerOpened(@NonNull View drawerView) {
+                    mSessionsDrawerVisible = true;
+                    if (mTermuxSessionListViewController != null) {
+                        mTermuxSessionListViewController.startAutoRefresh();
+                    }
+                }
+
+                @Override
+                public void onDrawerClosed(@NonNull View drawerView) {
+                    mSessionsDrawerVisible = false;
+                    if (mTermuxSessionListViewController != null) {
+                        mTermuxSessionListViewController.stopAutoRefresh();
+                    }
+                }
+            };
+            drawer.addDrawerListener(mSessionsDrawerListener);
+        }
     }
 
 
