@@ -4,6 +4,7 @@ import android.util.Base64;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Stack;
@@ -287,6 +288,29 @@ public final class TerminalEmulator {
 
     /** Timestamp of last main-buffer line scroll, used for streaming bottom catch-snap. */
     private long mLastScrollOutputNs = 0L;
+
+    /**
+     * Bounded OSC 8 hyperlink table. Each open sequence assigns a non-zero id attached to printed cells
+     * until closed ({@code OSC 8;;ST}). Opens sharing an explicit {@code id=} and URI share a slot;
+     * slots are reclaimed via mark-and-sweep only once no cell in either buffer references them.
+     */
+    static final int MAX_HYPERLINKS = 1024;
+    private final String[] mHyperlinkUris = new String[MAX_HYPERLINKS + 1];
+    private final String[] mHyperlinkKeys = new String[MAX_HYPERLINKS + 1];
+    private final HashMap<String, Integer> mHyperlinkIds = new HashMap<>();
+    private int mHyperlink = 0;
+    private int mNextHyperlink = 1;
+    private int mHyperlinkOpensSinceSweep = 0;
+
+    /** Returns the URI for an OSC 8 hyperlink id carried by a cell, or null if none/invalid. */
+    public String getHyperlinkUri(int id) {
+        return id > 0 && id <= MAX_HYPERLINKS ? mHyperlinkUris[id] : null;
+    }
+
+    /** Returns the OSC 8 hyperlink URI at {@code (column, externalRow)} on the active buffer, or null. */
+    public String getHyperlinkUriAt(int column, int externalRow) {
+        return getHyperlinkUri(mScreen.getHyperlinkAt(externalRow, column));
+    }
 
     private byte mUtf8ToFollow, mUtf8Index;
     private final byte[] mUtf8InputBuffer = new byte[4];
@@ -2151,6 +2175,9 @@ public final class TerminalEmulator {
                     if (endOfInput) break;
                 }
                 break;
+            case 8: // OSC 8 ; params ; URI (ST|BEL) - Explicit hyperlinks.
+                setHyperlink(textParameter);
+                break;
             case 10: // Set foreground color.
             case 11: // Set background color.
             case 12: // Set cursor color.
@@ -2232,6 +2259,76 @@ public final class TerminalEmulator {
                 break;
         }
         finishSequence();
+    }
+
+    /**
+     * Parses OSC 8 hyperlink parameters ({@code params;URI}, where {@code params} is a {@code ':'}-separated list
+     * of {@code key=value} pairs supporting {@code id=}). An empty or missing URI closes the active hyperlink.
+     */
+    private void setHyperlink(String parameters) {
+        int split = parameters.indexOf(';');
+        String uri = split < 0 ? "" : parameters.substring(split + 1);
+        if (uri.isEmpty()) {
+            mHyperlink = 0;
+            return;
+        }
+        String id = null;
+        if (split > 0) {
+            for (String parameter : parameters.substring(0, split).split(":", -1)) {
+                if (parameter.startsWith("id=") && parameter.length() > 3) {
+                    id = parameter.substring(3);
+                }
+            }
+        }
+        String key = (id == null) ? null : (id + '\u0000' + uri);
+        Integer existing = (key == null) ? null : mHyperlinkIds.get(key);
+        mHyperlink = (existing != null) ? existing : allocateHyperlink(key, uri);
+    }
+
+    private int allocateHyperlink(String key, String uri) {
+        mHyperlinkOpensSinceSweep++;
+        int id = freeHyperlink();
+        if (id == 0 && mHyperlinkOpensSinceSweep >= MAX_HYPERLINKS / 4) {
+            mHyperlinkOpensSinceSweep = 0;
+            sweepHyperlinks();
+            id = freeHyperlink();
+        }
+        if (id == 0) return 0;
+        mHyperlinkUris[id] = uri;
+        mHyperlinkKeys[id] = key;
+        if (key != null) mHyperlinkIds.put(key, id);
+        mNextHyperlink = id % MAX_HYPERLINKS + 1;
+        return id;
+    }
+
+    private int freeHyperlink() {
+        for (int step = 0; step < MAX_HYPERLINKS; step++) {
+            int id = (mNextHyperlink - 1 + step) % MAX_HYPERLINKS + 1;
+            if (mHyperlinkUris[id] == null) return id;
+        }
+        return 0;
+    }
+
+    /** Reclaims all hyperlink ids no longer referenced by any cell in either buffer or the active pen. */
+    private void sweepHyperlinks() {
+        boolean[] live = new boolean[MAX_HYPERLINKS + 1];
+        live[mHyperlink] = true;
+        for (TerminalBuffer buffer : new TerminalBuffer[]{mMainBuffer, mAltBuffer}) {
+            if (buffer == null) continue;
+            for (TerminalRow row : buffer.mLines) {
+                if (row != null && row.mLinks != null) {
+                    for (int link : row.mLinks) {
+                        if (link > 0 && link <= MAX_HYPERLINKS) live[link] = true;
+                    }
+                }
+            }
+        }
+        for (int id = 1; id <= MAX_HYPERLINKS; id++) {
+            if (live[id] || mHyperlinkUris[id] == null) continue;
+            if (mHyperlinkKeys[id] != null) mHyperlinkIds.remove(mHyperlinkKeys[id]);
+            mHyperlinkUris[id] = null;
+            mHyperlinkKeys[id] = null;
+        }
     }
 
     private void blockClear(int sx, int sy, int w) {
@@ -2569,7 +2666,7 @@ public final class TerminalEmulator {
         // so was mCursorCol changed after the offsetDueToCombiningChar conditional by another thread?
         // TODO: Check if there are thread synchronization issues with mCursorCol and mCursorRow, possibly causing others bugs too.
         if (column < 0) column = 0;
-        mScreen.setChar(column, mCursorRow, codePoint, getStyle());
+        mScreen.setChar(column, mCursorRow, codePoint, getStyle(), mHyperlink);
 
         if (autoWrap && displayWidth > 0)
             mAboutToAutoWrap = (mCursorCol == mRightMargin - displayWidth);
@@ -2740,6 +2837,7 @@ public final class TerminalEmulator {
 
     /** Reset terminal state so user can interact with it regardless of present state. */
     public void reset() {
+        mHyperlink = 0;
         setCursorStyle();
         mArgIndex = 0;
         mContinueSequence = false;

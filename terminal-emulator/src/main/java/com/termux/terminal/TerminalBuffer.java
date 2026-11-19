@@ -107,41 +107,74 @@ public final class TerminalBuffer {
         return builder.toString();
     }
 
+    private boolean rowJoinsNext(int row) {
+        if (row < -mActiveTranscriptRows || row >= mScreenRows - 1) return false;
+        TerminalRow lineObject = mLines[externalToInternalRow(row)];
+        if (lineObject == null) return false;
+        if (lineObject.mLineWrap) return true;
+        int spaceUsed = lineObject.getSpaceUsed();
+        return spaceUsed > 0 && lineObject.mText[spaceUsed - 1] != ' ';
+    }
+
     public String getWordAtLocation(int x, int y) {
-        // Set y1 and y2 to the lines where the wrapped line starts and ends.
-        // I.e. if a line that is wrapped to 3 lines starts at line 4, and this
-        // is called with y=5, then y1 would be set to 4 and y2 would be set to 6.
+        if (x < 0 || x >= mColumns || y < -mActiveTranscriptRows || y >= mScreenRows) {
+            return "";
+        }
+
+        // Expand across both screen and scrollback transcript rows while lines join.
         int y1 = y;
         int y2 = y;
-        while (y1 > 0 && !getSelectedText(0, y1 - 1, mColumns, y, true, true).contains("\n")) {
+        while (y1 > -mActiveTranscriptRows && rowJoinsNext(y1 - 1)) {
             y1--;
         }
-        while (y2 < mScreenRows && !getSelectedText(0, y, mColumns, y2 + 1, true, true).contains("\n")) {
+        while (y2 < mScreenRows - 1 && rowJoinsNext(y2)) {
             y2++;
         }
 
-        // Get the text for the whole wrapped line
-        String text = getSelectedText(0, y1, mColumns, y2, true, true);
-        // The index of x in text
-        int textOffset = (y - y1) * mColumns + x;
-
-        if (textOffset >= text.length()) {
-          // The click was to the right of the last word on the line, so
-          // there's no word to return
-          return "";
+        // Build the joined line while tracking the exact UTF-16 offset of (x, y),
+        // properly handling wide CJK/emoji characters and surrogate pairs.
+        StringBuilder builder = new StringBuilder();
+        int textOffset = -1;
+        for (int row = y1; row <= y2; row++) {
+            TerminalRow lineObject = mLines[externalToInternalRow(row)];
+            if (lineObject == null) {
+                if (row == y) return "";
+                continue;
+            }
+            char[] line = lineObject.mText;
+            int spaceUsed = lineObject.getSpaceUsed();
+            int lastPrintingCharIndex = -1;
+            if (lineObject.mLineWrap) {
+                lastPrintingCharIndex = spaceUsed - 1;
+            } else {
+                for (int i = 0; i < spaceUsed; i++) {
+                    if (line[i] != ' ') lastPrintingCharIndex = i;
+                }
+            }
+            int len = lastPrintingCharIndex + 1;
+            if (row == y) {
+                int colIndex = lineObject.findStartOfColumn(x);
+                if (colIndex >= len) return "";
+                textOffset = builder.length() + colIndex;
+            }
+            if (len > 0) {
+                builder.append(line, 0, len);
+            }
         }
 
-        // Set x1 and x2 to the indices of the last space before x and the
-        // first space after x in text respectively
+        if (textOffset < 0 || textOffset >= builder.length()) {
+            return "";
+        }
+
+        String text = builder.toString();
+        if (text.charAt(textOffset) == ' ') {
+            return "";
+        }
+
         int x1 = text.lastIndexOf(' ', textOffset);
         int x2 = text.indexOf(' ', textOffset);
         if (x2 == -1) {
             x2 = text.length();
-        }
-
-        if (x1 == x2) {
-          // The click was on a space, so there's no word to return
-          return "";
         }
         return text.substring(x1 + 1, x2);
     }
@@ -337,21 +370,29 @@ public final class TerminalBuffer {
                     lastNonSpaceIndex = oldLine.getSpaceUsed();
                     if (cursorAtThisRow) justToCursor = true;
                 } else {
-                    for (int i = 0; i < oldLine.getSpaceUsed(); i++)
-                        // NEWLY INTRODUCED BUG! Should not index oldLine.mStyle with char indices
-                        if (oldLine.mText[i] != ' '/* || oldLine.mStyle[i] != currentStyle */)
-                            lastNonSpaceIndex = i + 1;
+                    int column = 0;
+                    for (int i = 0; i < oldLine.getSpaceUsed();) {
+                        int codePoint = Character.codePointAt(oldLine.mText, i, oldLine.getSpaceUsed());
+                        i += Character.charCount(codePoint);
+                        if (codePoint != ' ' || oldLine.getHyperlink(column) != 0)
+                            lastNonSpaceIndex = i;
+                        column += Math.max(0, WcWidth.width(codePoint));
+                    }
                 }
 
                 int currentOldCol = 0;
                 long styleAtCol = 0;
+                int linkAtCol = 0;
                 for (int i = 0; i < lastNonSpaceIndex; i++) {
                     // Note that looping over java character, not cells.
                     char c = oldLine.mText[i];
                     int codePoint = (Character.isHighSurrogate(c)) ? Character.toCodePoint(c, oldLine.mText[++i]) : c;
                     int displayWidth = WcWidth.width(codePoint);
                     // Use the last style if this is a zero-width character:
-                    if (displayWidth > 0) styleAtCol = oldLine.getStyle(currentOldCol);
+                    if (displayWidth > 0) {
+                        styleAtCol = oldLine.getStyle(currentOldCol);
+                        linkAtCol = oldLine.getHyperlink(currentOldCol);
+                    }
 
                     // Line wrap as necessary:
                     if (currentOutputExternalColumn + displayWidth > mColumns) {
@@ -368,7 +409,7 @@ public final class TerminalBuffer {
 
                     int offsetDueToCombiningChar = ((displayWidth <= 0 && currentOutputExternalColumn > 0) ? 1 : 0);
                     int outputColumn = currentOutputExternalColumn - offsetDueToCombiningChar;
-                    setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol);
+                    setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol, linkAtCol);
 
                     if (displayWidth > 0) {
                         if (oldCursorRow == externalOldRow && oldCursorColumn == currentOldCol) {
@@ -504,10 +545,27 @@ public final class TerminalBuffer {
     }
 
     public void setChar(int column, int row, int codePoint, long style) {
+        setChar(column, row, codePoint, style, 0);
+    }
+
+    /** Write a cell carrying an OSC 8 hyperlink id (0 for none). */
+    public void setChar(int column, int row, int codePoint, long style, int link) {
         if (row  < 0 || row >= mScreenRows || column < 0 || column >= mColumns)
             throw new IllegalArgumentException("TerminalBuffer.setChar(): row=" + row + ", column=" + column + ", mScreenRows=" + mScreenRows + ", mColumns=" + mColumns);
         row = externalToInternalRow(row);
-        allocateFullLineIfNecessary(row).setChar(column, codePoint, style);
+        allocateFullLineIfNecessary(row).setChar(column, codePoint, style, link);
+    }
+
+    /** Returns the OSC 8 hyperlink id at {@code (column, externalRow)}, or 0 if out of range / none. */
+    public int getHyperlinkAt(int externalRow, int column) {
+        TerminalRow line = getRowIfAllocated(externalRow);
+        return line == null ? 0 : line.getHyperlink(column);
+    }
+
+    /** Returns the backing {@link TerminalRow} if within bounds and allocated, or null without allocating. */
+    TerminalRow getRowIfAllocated(int externalRow) {
+        if (externalRow < -mActiveTranscriptRows || externalRow >= mScreenRows) return null;
+        return mLines[externalToInternalRow(externalRow)];
     }
 
     public long getStyleAt(int externalRow, int column) {

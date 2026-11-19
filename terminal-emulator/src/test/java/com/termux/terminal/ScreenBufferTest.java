@@ -62,4 +62,14 @@ public class ScreenBufferTest extends TerminalTestCase {
 		assertEquals("", mTerminal.getScreen().getWordAtLocation(1, 2));
 		assertEquals("", mTerminal.getScreen().getWordAtLocation(2, 2));
 	}
+
+	public void testGetWordAtLocationAcrossTranscriptAndWideChars() {
+		withTerminalSized(10, 2);
+		enterString("中文https://a.io\r\nnext");
+		// Row 0 ("中文https:") scrolled into transcript at external row -1,
+		// row 1 ("//a.io    ") is at external row 0.
+		assertEquals("中文https://a.io", mTerminal.getScreen().getWordAtLocation(0, 0));
+		assertEquals("中文https://a.io", mTerminal.getScreen().getWordAtLocation(4, -1));
+		assertEquals("next", mTerminal.getScreen().getWordAtLocation(1, 1));
+	}
 }
