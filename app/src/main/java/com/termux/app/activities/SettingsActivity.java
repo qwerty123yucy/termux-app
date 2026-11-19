@@ -24,11 +24,16 @@ import com.termux.shared.settings.preferences.TermuxWidgetAppSharedPreferences;
 import com.termux.shared.termux.AndroidUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxUtils;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 public class SettingsActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        String nightMode = TermuxThemeUtils.resolveNightModeFromContext(this);
+        boolean isDark = TermuxThemeUtils.shouldUseDarkTheme(this, nightMode);
+        setTheme(isDark ? R.style.Theme_AppCompat : R.style.Theme_AppCompat_Light_DarkActionBar);
+
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
         if (savedInstanceState == null) {

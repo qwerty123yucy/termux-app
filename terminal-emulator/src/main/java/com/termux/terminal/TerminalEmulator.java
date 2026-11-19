@@ -131,6 +131,8 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_RECTANGULAR_CHANGEATTRIBUTE = 1 << 12;
     /** DECSET 2026 - Synchronized Output (https://gist.github.com/christianparpart/d8a62cc1ab659194337d73e399004036). */
     private static final int DECSET_BIT_SYNCHRONIZED_OUTPUT = 1 << 13;
+    /** DECSET 2031 - Color scheme update notifications (https://contour-terminal.org/vt-extensions/color-palette-update-notifications/). */
+    private static final int DECSET_BIT_COLOR_SCHEME_UPDATES = 1 << 14;
 
 
     private String mTitle;
@@ -271,6 +273,9 @@ public final class TerminalEmulator {
     long mSyncOutputStartNs = 0L;
     static final long SYNC_OUTPUT_MAX_HOLD_NS = 100_000_000L; // 100ms safety timeout
 
+    /** Last color scheme polarity reported via Mode 2031 / DSR 997 (-1=unreported, 0=light, 1=dark). */
+    private int mLastReportedDarkScheme = -1;
+
     /** True when viewport is pinned to bottom (`0`) and follows new output automatically. */
     private boolean mFollowOutput = true;
 
@@ -339,6 +344,8 @@ public final class TerminalEmulator {
                 return DECSET_BIT_BRACKETED_PASTE_MODE;
             case 2026:
                 return DECSET_BIT_SYNCHRONIZED_OUTPUT;
+            case 2031:
+                return DECSET_BIT_COLOR_SCHEME_UPDATES;
             default:
                 return -1;
             // throw new IllegalArgumentException("Unsupported decset: " + decsetBit);
@@ -1193,6 +1200,10 @@ public final class TerminalEmulator {
                         // Extended Cursor Position (DECXCPR - http://www.vt100.net/docs/vt510-rm/DECXCPR). Page=1.
                         mSession.write(String.format(Locale.US, "\033[?%d;%d;1R", mCursorRow + 1, mCursorCol + 1));
                         break;
+                    case 996:
+                        // Color Scheme Query (https://contour-terminal.org/vt-extensions/color-palette-update-notifications/).
+                        sendColorSchemeReport();
+                        break;
                     default:
                         finishSequence();
                         return;
@@ -1324,6 +1335,15 @@ public final class TerminalEmulator {
                     }
                 } else {
                     mSyncOutputStartNs = 0L;
+                }
+                break;
+            case 2031:
+                if (setting) {
+                    if (mLastReportedDarkScheme == -1) {
+                        mLastReportedDarkScheme = isDarkColorScheme() ? 1 : 0;
+                    }
+                } else {
+                    mLastReportedDarkScheme = -1;
                 }
                 break;
             default:
@@ -2609,6 +2629,29 @@ public final class TerminalEmulator {
         return Math.max(1L, (remainingNs + 999_999L) / 1_000_000L);
     }
 
+    /** Returns true if the current terminal background color is perceptually dark. */
+    public boolean isDarkColorScheme() {
+        return !TerminalColors.isLightColor(mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
+    }
+
+    private void sendColorSchemeReport() {
+        int mode = isDarkColorScheme() ? 1 : 2;
+        mLastReportedDarkScheme = (mode == 1) ? 1 : 0;
+        mSession.write("\033[?997;" + mode + "n");
+    }
+
+    /**
+     * Emits an unsolicited Mode 2031 color scheme notification ({@code CSI ? 997 ; 1/2 n})
+     * if the application subscribed via {@code CSI ? 2031 h} and polarity actually changed.
+     */
+    public void notifyColorSchemeChanged() {
+        if (!isDecsetInternalBitSet(DECSET_BIT_COLOR_SCHEME_UPDATES)) return;
+        int current = isDarkColorScheme() ? 1 : 0;
+        if (mLastReportedDarkScheme != current) {
+            sendColorSchemeReport();
+        }
+    }
+
     public void setVisualRows(int visualRows) {
         mVisualRows = Math.max(2, Math.min(mRows, visualRows));
     }
@@ -2702,6 +2745,7 @@ public final class TerminalEmulator {
         mContinueSequence = false;
         mEscapeState = ESC_NONE;
         mSyncOutputStartNs = 0L;
+        mLastReportedDarkScheme = -1;
         mInsertMode = false;
         mTopMargin = mLeftMargin = 0;
         mBottomMargin = mRows;

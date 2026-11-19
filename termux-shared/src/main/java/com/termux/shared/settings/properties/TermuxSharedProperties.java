@@ -7,6 +7,7 @@ import androidx.annotation.NonNull;
 
 import com.termux.shared.logger.Logger;
 import com.termux.shared.data.DataUtils;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 import java.io.File;
 import java.util.HashMap;
@@ -234,6 +235,8 @@ public abstract class TermuxSharedProperties {
             /* float */
             case TermuxPropertyConstants.KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR:
                 return (float) getTerminalToolbarHeightScaleFactorInternalPropertyValueFromValue(value);
+            case TermuxPropertyConstants.KEY_TERMINAL_MINIMUM_CONTRAST:
+                return (float) getTerminalMinimumContrastInternalPropertyValueFromValue(value);
 
             /* Integer (may be null) */
             case TermuxPropertyConstants.KEY_SHORTCUT_CREATE_SESSION:
@@ -251,6 +254,8 @@ public abstract class TermuxSharedProperties {
                 return (String) getExtraKeysInternalPropertyValueFromValue(value);
             case TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE:
                 return (String) getExtraKeysStyleInternalPropertyValueFromValue(value);
+            case TermuxPropertyConstants.KEY_NIGHT_MODE:
+                return (String) getNightModeInternalPropertyValueFromValue(value);
             case TermuxPropertyConstants.KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR:
                 return (String) getSoftKeyboardToggleBehaviourInternalPropertyValueFromValue(value);
             case TermuxPropertyConstants.KEY_VOLUME_KEYS_BEHAVIOUR:
@@ -403,6 +408,24 @@ public abstract class TermuxSharedProperties {
             TermuxPropertyConstants.IVALUE_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR_MIN,
             TermuxPropertyConstants.IVALUE_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR_MAX,
             true, true, LOG_TAG);
+    }
+
+    public static float getTerminalMinimumContrastInternalPropertyValueFromValue(String value) {
+        return SharedProperties.getDefaultIfNotInRange(TermuxPropertyConstants.KEY_TERMINAL_MINIMUM_CONTRAST,
+            DataUtils.getFloatFromString(value, TermuxPropertyConstants.DEFAULT_IVALUE_TERMINAL_MINIMUM_CONTRAST),
+            TermuxPropertyConstants.DEFAULT_IVALUE_TERMINAL_MINIMUM_CONTRAST,
+            TermuxPropertyConstants.IVALUE_TERMINAL_MINIMUM_CONTRAST_MIN,
+            TermuxPropertyConstants.IVALUE_TERMINAL_MINIMUM_CONTRAST_MAX,
+            true, true, LOG_TAG);
+    }
+
+    public static String getNightModeInternalPropertyValueFromValue(String value) {
+        String normalized = TermuxThemeUtils.normalizeNightMode(value);
+        if (normalized != null) return normalized;
+        if (value != null && !value.trim().isEmpty()) {
+            Logger.logError(LOG_TAG, "The value \"" + value + "\" for the key \"" + TermuxPropertyConstants.KEY_NIGHT_MODE + "\" is invalid. Using default value \"" + TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE + "\" instead.");
+        }
+        return TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE;
     }
 
     /**
@@ -581,6 +604,22 @@ public abstract class TermuxSharedProperties {
 
     public float getTerminalToolbarHeightScaleFactor() {
         return (float) getInternalPropertyValue(TermuxPropertyConstants.KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR, true);
+    }
+
+    public float getTerminalMinimumContrast() {
+        return (float) getInternalPropertyValue(TermuxPropertyConstants.KEY_TERMINAL_MINIMUM_CONTRAST, true);
+    }
+
+    public String getNightMode() {
+        return (String) getInternalPropertyValue(TermuxPropertyConstants.KEY_NIGHT_MODE, true);
+    }
+
+    public String getRawNightModeProperty() {
+        return getPropertyValue(TermuxPropertyConstants.KEY_NIGHT_MODE, null, true);
+    }
+
+    public String getRawUseBlackUIProperty() {
+        return getPropertyValue(TermuxPropertyConstants.KEY_USE_BLACK_UI, null, true);
     }
 
     public boolean isBackKeyTheEscapeKey() {

@@ -26,6 +26,7 @@ import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.markdown.MarkdownUtils;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.models.ReportInfo;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 import org.commonmark.node.FencedCodeBlock;
 import org.jetbrains.annotations.NotNull;
@@ -69,14 +70,23 @@ public class ReportActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        String nightMode = TermuxThemeUtils.resolveNightModeFromContext(this);
+        boolean isDark = TermuxThemeUtils.shouldUseDarkTheme(this, nightMode);
+        setTheme(isDark ? R.style.Theme_AppCompat_NoActionBar : R.style.Theme_AppCompat_Light_NoActionBar);
+
         super.onCreate(savedInstanceState);
         Logger.logVerbose(LOG_TAG, "onCreate");
 
         setContentView(R.layout.activity_report);
 
         Toolbar toolbar = findViewById(R.id.toolbar);
+        int barColor = isDark ? 0xFF1F1F1F : 0xFF3A352E;
         if (toolbar != null) {
+            toolbar.setBackgroundColor(barColor);
             setSupportActionBar(toolbar);
+        }
+        if (getWindow() != null) {
+            getWindow().setStatusBarColor(barColor);
         }
 
         mBundle = null;

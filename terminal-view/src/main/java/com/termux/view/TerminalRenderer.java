@@ -6,6 +6,7 @@ import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 
 import com.termux.terminal.TerminalBuffer;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRow;
 import com.termux.terminal.TextStyle;
@@ -18,8 +19,14 @@ import com.termux.terminal.WcWidth;
  */
 public final class TerminalRenderer {
 
+    public static final float DEFAULT_MINIMUM_CONTRAST = 2.4f;
+
     final int mTextSize;
     final Typeface mTypeface;
+    final Typeface mBoldTypeface;
+    final Typeface mItalicTypeface;
+    final Typeface mBoldItalicTypeface;
+    private float mMinimumContrast = DEFAULT_MINIMUM_CONTRAST;
     private final Paint mTextPaint = new Paint();
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
@@ -34,8 +41,16 @@ public final class TerminalRenderer {
     private final float[] asciiMeasures = new float[127];
 
     public TerminalRenderer(int textSize, Typeface typeface) {
+        this(textSize, typeface, null, null, null);
+    }
+
+    public TerminalRenderer(int textSize, Typeface typeface, Typeface boldTypeface,
+                            Typeface italicTypeface, Typeface boldItalicTypeface) {
         mTextSize = textSize;
         mTypeface = typeface;
+        mBoldTypeface = boldTypeface;
+        mItalicTypeface = italicTypeface;
+        mBoldItalicTypeface = boldItalicTypeface;
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
@@ -75,8 +90,9 @@ public final class TerminalRenderer {
         final int[] palette = mEmulator.mColors.mCurrentColors;
         final int cursorShape = mEmulator.getCursorStyle();
 
-        if (reverseVideo)
-            canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
+        canvas.drawColor(
+            palette[reverseVideo ? TextStyle.COLOR_INDEX_FOREGROUND : TextStyle.COLOR_INDEX_BACKGROUND],
+            PorterDuff.Mode.SRC);
 
         if (hasSubRowOffset) {
             canvas.save();
@@ -179,21 +195,27 @@ public final class TerminalRenderer {
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
                              int startCharIndex, int runWidthChars, float mes, int cursor, int cursorStyle,
                              long textStyle, boolean reverseVideo) {
-        int foreColor = TextStyle.decodeForeColor(textStyle);
+        final int rawForeColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
-        int backColor = TextStyle.decodeBackColor(textStyle);
+        final int rawBackColor = TextStyle.decodeBackColor(textStyle);
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
         final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
         final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
 
+        int resolvedForeIdx = rawForeColor;
+        int foreColor = rawForeColor;
         if ((foreColor & 0xff000000) != 0xff000000) {
             // Let bold have bright colors if applicable (one of the first 8):
-            if (bold && foreColor >= 0 && foreColor < 8) foreColor += 8;
+            if (bold && foreColor >= 0 && foreColor < 8) {
+                foreColor += 8;
+                resolvedForeIdx = foreColor;
+            }
             foreColor = palette[foreColor];
         }
 
+        int backColor = rawBackColor;
         if ((backColor & 0xff000000) != 0xff000000) {
             backColor = palette[backColor];
         }
@@ -209,18 +231,8 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
-        mes = mes / mFontWidth;
-        boolean savedMatrix = false;
-        if (Math.abs(mes - runWidthColumns) > 0.01) {
-            canvas.save();
-            canvas.scale(runWidthColumns / mes, 1.f);
-            left *= mes / runWidthColumns;
-            right *= mes / runWidthColumns;
-            savedMatrix = true;
-        }
-
         if (backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND]) {
-            // Only draw non-default background.
+            // Only draw non-default background at exact unscaled cell bounds.
             mTextPaint.setColor(backColor);
             canvas.drawRect(left, y - mFontLineSpacingAndAscent + mFontAscent, right, y, mTextPaint);
         }
@@ -228,35 +240,167 @@ public final class TerminalRenderer {
         if (cursor != 0) {
             mTextPaint.setColor(cursor);
             float cursorHeight = mFontLineSpacingAndAscent - mFontAscent;
+            float cursorRight = right;
             if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) cursorHeight /= 4.;
-            else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) right -= ((right - left) * 3) / 4.;
-            canvas.drawRect(left, y - cursorHeight, right, y, mTextPaint);
+            else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) cursorRight -= ((right - left) * 3) / 4.;
+            canvas.drawRect(left, y - cursorHeight, cursorRight, y, mTextPaint);
         }
 
         if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
-            if (dim) {
-                int red = (0xFF & (foreColor >> 16));
-                int green = (0xFF & (foreColor >> 8));
-                int blue = (0xFF & foreColor);
-                // Dim color handling used by libvte which in turn took it from xterm
-                // (https://bug735245.bugzilla-attachments.gnome.org/attachment.cgi?id=284267):
-                red = red * 2 / 3;
-                green = green * 2 / 3;
-                blue = blue * 2 / 3;
-                foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
+            // On light default backgrounds, shells/CLIs (such as Termux's stock bash PS1 "\e[0;97m$")
+            // emit ANSI white (7) or bright white (15) assuming a dark terminal. Map those to crisp
+            // ink / slate on default light backgrounds while keeping white intact on colored badges.
+            if (!reverseVideoHere
+                && rawBackColor == TextStyle.COLOR_INDEX_BACKGROUND
+                && TerminalColors.isLightColor(backColor)
+                && TerminalColors.isLightColor(foreColor)) {
+                if (resolvedForeIdx == 15) {
+                    foreColor = palette[TextStyle.COLOR_INDEX_FOREGROUND];
+                } else if (resolvedForeIdx == 7) {
+                    foreColor = TerminalColors.blendColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], backColor, 0.70f);
+                }
             }
 
-            mTextPaint.setFakeBoldText(bold);
+            if (dim) {
+                foreColor = TerminalColors.blendColor(foreColor, backColor, 2f / 3f);
+            }
+
+            // Apply gentle contrast rescue only to genuinely low-contrast text runs, leaving
+            // intentional fg == bg fills and box-drawing/block/border graphics untouched.
+            if (mMinimumContrast > 1.0f
+                && rawForeColor != rawBackColor
+                && !isGeometricOrWhitespaceRun(text, startCharIndex, runWidthChars)) {
+                int effectiveBg = (cursor != 0 && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK)
+                    ? cursor : backColor;
+                foreColor = TerminalColors.ensureMinimumContrast(foreColor, effectiveBg, mMinimumContrast, true);
+            }
+
+            Typeface runTypeface = mTypeface;
+            boolean useFakeBold = false;
+            float skewX = 0.f;
+            if (bold && italic) {
+                if (mBoldItalicTypeface != null) {
+                    runTypeface = mBoldItalicTypeface;
+                } else if (mBoldTypeface != null) {
+                    runTypeface = mBoldTypeface;
+                    skewX = -0.25f;
+                } else if (mItalicTypeface != null) {
+                    runTypeface = mItalicTypeface;
+                    useFakeBold = true;
+                } else {
+                    useFakeBold = true;
+                    skewX = -0.25f;
+                }
+            } else if (bold) {
+                if (mBoldTypeface != null) {
+                    runTypeface = mBoldTypeface;
+                } else {
+                    useFakeBold = true;
+                }
+            } else if (italic) {
+                if (mItalicTypeface != null) {
+                    runTypeface = mItalicTypeface;
+                } else {
+                    skewX = -0.25f;
+                }
+            }
+
+            mTextPaint.setTypeface(runTypeface);
+            mTextPaint.setFakeBoldText(useFakeBold);
             mTextPaint.setUnderlineText(underline);
-            mTextPaint.setTextSkewX(italic ? -0.35f : 0.f);
+            mTextPaint.setTextSkewX(skewX);
             mTextPaint.setStrikeThruText(strikeThrough);
             mTextPaint.setColor(foreColor);
 
-            // The text alignment is the default Paint.Align.LEFT.
-            canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
-        }
+            float baselineY = y - mFontLineSpacingAndAscent;
+            float drawLeft = left;
+            float mesCols = mes / mFontWidth;
+            boolean savedMatrix = false;
 
-        if (savedMatrix) canvas.restore();
+            if (Math.abs(mesCols - runWidthColumns) > 0.01f && mesCols > 0.f) {
+                if (isSingleCodePointRun(text, startCharIndex, runWidthChars)
+                        && !isGeometricSpanRun(text, startCharIndex, runWidthChars)) {
+                    if (mesCols < runWidthColumns) {
+                        // Narrower isolated glyph (e.g. CJK in 2 monospace cells): keep natural 1:1 stroke ratio, center horizontally.
+                        drawLeft = left + (runWidthColumns - mesCols) * mFontWidth * 0.5f;
+                    } else {
+                        // Overflowing isolated glyph: scale uniformly on X & Y so vertical and horizontal strokes stay even.
+                        float scale = runWidthColumns / mesCols;
+                        float pivotY = baselineY + mFontAscent * 0.5f;
+                        canvas.save();
+                        canvas.scale(scale, scale, left, pivotY);
+                        savedMatrix = true;
+                    }
+                } else {
+                    // Geometric spans or multi-char runs: preserve exact terminal column alignment.
+                    canvas.save();
+                    canvas.scale(runWidthColumns / mesCols, 1.f);
+                    drawLeft = left * (mesCols / runWidthColumns);
+                    savedMatrix = true;
+                }
+            }
+
+            // The text alignment is the default Paint.Align.LEFT.
+            canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, drawLeft, baselineY, false, mTextPaint);
+
+            if (savedMatrix) canvas.restore();
+
+            // Restore regular paint style so subsequent non-ASCII width measurements in render() stay consistent.
+            if (runTypeface != mTypeface) mTextPaint.setTypeface(mTypeface);
+            if (useFakeBold) mTextPaint.setFakeBoldText(false);
+            if (skewX != 0.f) mTextPaint.setTextSkewX(0.f);
+        }
+    }
+
+    private static boolean isSingleCodePointRun(char[] text, int start, int len) {
+        if (len <= 0) return false;
+        int i = start + (Character.isHighSurrogate(text[start]) && len >= 2 ? 2 : 1);
+        int end = start + len;
+        while (i < end) {
+            int cp = Character.codePointAt(text, i, end);
+            if (WcWidth.width(cp) > 0) return false;
+            i += Character.charCount(cp);
+        }
+        return true;
+    }
+
+    private static boolean isGeometricChar(char ch) {
+        return (ch >= 0x2500 && ch <= 0x259F)      // Box Drawing + Block Elements
+            || (ch >= 0x2800 && ch <= 0x28FF)      // Braille Patterns
+            || (ch >= 0xE0A0 && ch <= 0xE0D4);     // Powerline symbols
+    }
+
+    private static boolean isGeometricSpanRun(char[] text, int start, int len) {
+        boolean sawGeometric = false;
+        int end = start + len;
+        for (int i = start; i < end; i++) {
+            char ch = text[i];
+            if (isGeometricChar(ch)) {
+                sawGeometric = true;
+            } else if (ch != ' ') {
+                return false;
+            }
+        }
+        return sawGeometric;
+    }
+
+    private static boolean isGeometricOrWhitespaceRun(char[] text, int start, int len) {
+        int end = start + len;
+        for (int i = start; i < end; i++) {
+            char ch = text[i];
+            if (ch != ' ' && !isGeometricChar(ch)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public void setMinimumContrast(float minimumContrast) {
+        mMinimumContrast = Math.max(1.0f, Math.min(21.0f, minimumContrast));
+    }
+
+    public float getMinimumContrast() {
+        return mMinimumContrast;
     }
 
     public float getFontWidth() {

@@ -23,13 +23,16 @@ import com.termux.app.TermuxService;
 import com.termux.shared.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.terminal.io.BellHandler;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.theme.TermuxThemeUtils;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
 public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase {
@@ -41,6 +44,8 @@ public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase
     private SoundPool mBellSoundPool;
 
     private int mBellSoundId;
+
+    private String mLastWrittenTheme;
 
     private static final String LOG_TAG = "TermuxTerminalSessionClient";
 
@@ -209,7 +214,7 @@ public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase
 
     @Override
     public void onColorsChanged(TerminalSession changedSession) {
-        if (mActivity.getCurrentSession() == changedSession)
+        if (mActivity.isVisible() && mActivity.getCurrentSession() == changedSession)
             updateBackgroundColor();
     }
 
@@ -334,7 +339,8 @@ public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase
         if (service == null) return;
 
         if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
-            new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
+            new AlertDialog.Builder(mActivity, TermuxThemeUtils.getAlertDialogThemeResId(mActivity.isDarkTheme()))
+                .setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
                 .setPositiveButton(android.R.string.ok, null).show();
         } else {
             TerminalSession currentSession = mActivity.getCurrentSession();
@@ -460,37 +466,147 @@ public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase
 
 
     public void checkForFontAndColors() {
+        checkForColors(true);
         try {
-            File colorsFile = TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE;
             File fontFile = TermuxConstants.TERMUX_FONT_FILE;
+            Typeface regular;
+            Typeface bold = null;
+            Typeface italic = null;
+            Typeface boldItalic = null;
 
-            final Properties props = new Properties();
-            if (colorsFile.isFile()) {
-                try (InputStream in = new FileInputStream(colorsFile)) {
-                    props.load(in);
+            if (fontFile.exists() && fontFile.length() > 0) {
+                regular = Typeface.createFromFile(fontFile);
+                bold = loadOptionalFontFile(TermuxConstants.TERMUX_FONT_BOLD_FILE);
+                italic = loadOptionalFontFile(TermuxConstants.TERMUX_FONT_ITALIC_FILE);
+                boldItalic = loadOptionalFontFile(TermuxConstants.TERMUX_FONT_BOLD_ITALIC_FILE);
+            } else {
+                regular = loadBundledAssetFont("fonts/JetBrainsMonoNL-Regular.ttf");
+                if (regular != null) {
+                    bold = loadBundledAssetFont("fonts/JetBrainsMonoNL-Bold.ttf");
+                    italic = loadBundledAssetFont("fonts/JetBrainsMonoNL-Italic.ttf");
+                    boldItalic = loadBundledAssetFont("fonts/JetBrainsMonoNL-BoldItalic.ttf");
+                } else {
+                    regular = Typeface.MONOSPACE;
                 }
             }
 
-            TerminalColors.COLOR_SCHEME.updateWith(props);
-            TerminalSession session = mActivity.getCurrentSession();
-            if (session != null && session.getEmulator() != null) {
-                session.getEmulator().mColors.reset();
-            }
-            updateBackgroundColor();
-
-            final Typeface newTypeface = (fontFile.exists() && fontFile.length() > 0) ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
-            mActivity.getTerminalView().setTypeface(newTypeface);
+            mActivity.getTerminalView().setTypefaces(regular, bold, italic, boldItalic);
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
+            Logger.logStackTraceWithMessage(LOG_TAG, "Error loading font in checkForFontAndColors()", e);
+        }
+    }
+
+    private Typeface loadOptionalFontFile(File fontFile) {
+        if (fontFile == null || !fontFile.exists() || fontFile.length() <= 0) return null;
+        try {
+            return Typeface.createFromFile(fontFile);
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Unable to load optional font " + fontFile.getAbsolutePath() + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    private Typeface loadBundledAssetFont(String assetPath) {
+        try {
+            return Typeface.createFromAsset(mActivity.getAssets(), assetPath);
+        } catch (Exception e) {
+            Logger.logVerbose(LOG_TAG, "Bundled asset font unavailable (" + assetPath + "): " + e.getMessage());
+            return null;
+        }
+    }
+
+    public void checkForColors(boolean notifyMode2031) {
+        try {
+            boolean isDark = mActivity.isDarkTheme();
+            Properties props = loadColorPropertiesForTheme(isDark);
+            TerminalColors.COLOR_SCHEME.updateWith(props, isDark);
+
+            TermuxService service = mActivity.getTermuxService();
+            if (service != null) {
+                for (TermuxSession termuxSession : service.getTermuxSessions()) {
+                    TerminalSession s = termuxSession.getTerminalSession();
+                    if (s != null && s.getEmulator() != null) {
+                        s.getEmulator().mColors.reset();
+                        if (notifyMode2031) {
+                            s.getEmulator().notifyColorSchemeChanged();
+                        }
+                    }
+                }
+            } else {
+                TerminalSession session = mActivity.getCurrentSession();
+                if (session != null && session.getEmulator() != null) {
+                    session.getEmulator().mColors.reset();
+                    if (notifyMode2031) {
+                        session.getEmulator().notifyColorSchemeChanged();
+                    }
+                }
+            }
+
+            writeCurrentThemeMarker(isDark);
+            updateBackgroundColor();
+            if (mActivity.getTerminalView() != null) {
+                mActivity.getTerminalView().invalidate();
+            }
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForColors()", e);
+        }
+    }
+
+    private Properties loadColorPropertiesForTheme(boolean isDark) throws Exception {
+        final Properties props = new Properties();
+        File modeColorsFile = isDark
+            ? TermuxConstants.TERMUX_DARK_COLOR_PROPERTIES_FILE
+            : TermuxConstants.TERMUX_LIGHT_COLOR_PROPERTIES_FILE;
+        if (modeColorsFile.isFile()) {
+            try (InputStream in = new FileInputStream(modeColorsFile)) {
+                props.load(in);
+            }
+            return props;
+        }
+
+        File legacyColorsFile = TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE;
+        if (legacyColorsFile.isFile()) {
+            Properties legacyProps = new Properties();
+            try (InputStream in = new FileInputStream(legacyColorsFile)) {
+                legacyProps.load(in);
+            }
+            String bgSpec = legacyProps.getProperty("background");
+            int bgColor = TerminalColors.parse(bgSpec);
+            if (bgColor != 0) {
+                boolean legacyIsLight = TerminalColors.isLightColor(bgColor);
+                if (isDark != legacyIsLight) {
+                    return legacyProps;
+                }
+            } else if (isDark) {
+                return legacyProps;
+            }
+        }
+        return props;
+    }
+
+    private void writeCurrentThemeMarker(boolean isDark) {
+        String value = isDark ? "dark" : "light";
+        if (value.equals(mLastWrittenTheme)) return;
+        File marker = TermuxConstants.TERMUX_CURRENT_THEME_FILE;
+        File parent = marker.getParentFile();
+        if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return;
+        try (FileOutputStream out = new FileOutputStream(marker)) {
+            out.write((value + "\n").getBytes(StandardCharsets.UTF_8));
+            mLastWrittenTheme = value;
+        } catch (Exception e) {
+            Logger.logVerbose(LOG_TAG, "Unable to write current theme marker: " + e.getMessage());
         }
     }
 
     public void updateBackgroundColor() {
-        if (!mActivity.isVisible()) return;
+        if (mActivity.isFinishing() || mActivity.isDestroyed()) return;
+        int bgColor = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
         TerminalSession session = mActivity.getCurrentSession();
         if (session != null && session.getEmulator() != null) {
-            mActivity.getWindow().getDecorView().setBackgroundColor(session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
+            bgColor = session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND];
         }
+        mActivity.getWindow().getDecorView().setBackgroundColor(bgColor);
+        mActivity.updateSystemBarsAndScrollbarForBackground(bgColor);
     }
 
 }

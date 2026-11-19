@@ -15,6 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.termux.shared.R;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 public final class TextInputDialogUtils {
 
@@ -27,7 +28,11 @@ public final class TextInputDialogUtils {
                                  int neutralButtonText, final TextSetListener onNeutral,
                                  int negativeButtonText, final TextSetListener onNegative,
                                  final DialogInterface.OnDismissListener onDismiss) {
-        final EditText input = new EditText(activity);
+        boolean isDark = TermuxThemeUtils.isDarkThemeActive(activity);
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity, TermuxThemeUtils.getAlertDialogThemeResId(isDark));
+        Context dialogContext = builder.getContext();
+
+        final EditText input = new EditText(dialogContext);
         input.setSingleLine();
         if (initialText != null) {
             input.setText(initialText);
@@ -47,14 +52,13 @@ public final class TextInputDialogUtils {
         int paddingTopAndSides = Math.round(16 * dipInPixels);
         int paddingBottom = Math.round(24 * dipInPixels);
 
-        LinearLayout layout = new LinearLayout(activity);
+        LinearLayout layout = new LinearLayout(dialogContext);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setLayoutParams(new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         layout.setPadding(paddingTopAndSides, paddingTopAndSides, paddingTopAndSides, paddingBottom);
         layout.addView(input);
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
-            .setTitle(titleText).setView(layout)
+        builder.setTitle(titleText).setView(layout)
             .setPositiveButton(positiveButtonText, (d, whichButton) -> onPositive.onTextSet(input.getText().toString()));
 
         if (onNeutral != null) {

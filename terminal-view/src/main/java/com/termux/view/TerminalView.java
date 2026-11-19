@@ -41,8 +41,10 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import com.termux.terminal.KeyHandler;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TextStyle;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
@@ -602,18 +604,51 @@ public final class TerminalView extends View {
         unsetStoredSelectedText();
     }
 
+    /** Minimum WCAG contrast ratio enforced for rendered text runs (1.0 disables). */
+    private float mMinimumContrast = TerminalRenderer.DEFAULT_MINIMUM_CONTRAST;
+
+    private Typeface mBoldTypeface;
+    private Typeface mItalicTypeface;
+    private Typeface mBoldItalicTypeface;
+
+    /**
+     * Sets the minimum WCAG contrast ratio for rendered foreground/background pairs.
+     * Values {@code <= 1.0f} disable contrast adjustment.
+     */
+    public void setMinimumContrast(float minimumContrast) {
+        float clamped = Math.max(1.0f, Math.min(21.0f, minimumContrast));
+        if (Math.abs(mMinimumContrast - clamped) > 0.001f) {
+            mMinimumContrast = clamped;
+            if (mRenderer != null) {
+                mRenderer.setMinimumContrast(mMinimumContrast);
+            }
+            invalidate();
+        }
+    }
+
     /**
      * Sets the text size, which in turn sets the number of rows and columns.
      *
      * @param textSize the new font size, in density-independent pixels.
      */
     public void setTextSize(int textSize) {
-        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
+        Typeface regular = mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface;
+        mRenderer = new TerminalRenderer(textSize, regular, mBoldTypeface, mItalicTypeface, mBoldItalicTypeface);
+        mRenderer.setMinimumContrast(mMinimumContrast);
         updateSize();
     }
 
     public void setTypeface(Typeface newTypeface) {
-        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface);
+        setTypefaces(newTypeface, null, null, null);
+    }
+
+    public void setTypefaces(Typeface regular, Typeface bold, Typeface italic, Typeface boldItalic) {
+        mBoldTypeface = bold;
+        mItalicTypeface = italic;
+        mBoldItalicTypeface = boldItalic;
+        int textSize = mRenderer != null ? mRenderer.mTextSize : 24;
+        mRenderer = new TerminalRenderer(textSize, regular, bold, italic, boldItalic);
+        mRenderer.setMinimumContrast(mMinimumContrast);
         updateSize();
         invalidate();
     }
@@ -1247,7 +1282,7 @@ public final class TerminalView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (mEmulator == null) {
-            canvas.drawColor(0XFF000000);
+            canvas.drawColor(TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND]);
         } else {
             // render the terminal view and highlight any selected text
             int[] sel = mDefaultSelectors;

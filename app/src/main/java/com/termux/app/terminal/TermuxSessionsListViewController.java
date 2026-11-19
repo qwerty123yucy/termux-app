@@ -1,7 +1,10 @@
 package com.termux.app.terminal;
 
 import android.annotation.SuppressLint;
-import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.content.res.ColorStateList;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.SpannableString;
@@ -37,6 +40,17 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
         this.mActivity = activity;
     }
 
+    private StateListDrawable createWarmLightSessionBackground() {
+        StateListDrawable selector = new StateListDrawable();
+        selector.addState(new int[]{android.R.attr.state_activated}, new ColorDrawable(0xFFE4DCCB));
+        RippleDrawable ripple = new RippleDrawable(
+            ColorStateList.valueOf(0x282C2925),
+            new ColorDrawable(0x00000000),
+            new ColorDrawable(0xFFFFFFFF));
+        selector.addState(new int[]{}, ripple);
+        return selector;
+    }
+
     @SuppressLint("SetTextI18n")
     @NonNull
     @Override
@@ -55,12 +69,14 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
             return sessionRowView;
         }
 
-        boolean isUsingBlackUI = mActivity.getProperties().isUsingBlackUI();
+        boolean isDarkTheme = mActivity.isDarkTheme();
 
-        if (isUsingBlackUI) {
+        if (isDarkTheme) {
             sessionTitleView.setBackground(
                 ContextCompat.getDrawable(mActivity, R.drawable.session_background_black_selected)
             );
+        } else {
+            sessionTitleView.setBackground(createWarmLightSessionBackground());
         }
 
         String name = sessionAtRow.mSessionName;
@@ -84,8 +100,9 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
         } else {
             sessionTitleView.setPaintFlags(sessionTitleView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         }
-        int defaultColor = isUsingBlackUI ? Color.WHITE : Color.BLACK;
-        int color = sessionRunning || sessionAtRow.getExitStatus() == 0 ? defaultColor : Color.RED;
+        int defaultColor = isDarkTheme ? 0xFFF2F2F2 : 0xFF2C2925;
+        int errorColor = isDarkTheme ? 0xFFFF6B6B : 0xFFB83227;
+        int color = sessionRunning || sessionAtRow.getExitStatus() == 0 ? defaultColor : errorColor;
         sessionTitleView.setTextColor(color);
         return sessionRowView;
     }

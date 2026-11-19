@@ -14,6 +14,7 @@ import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.packages.PackageUtils;
 import com.termux.shared.termux.TermuxUtils;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -65,6 +66,7 @@ public class TermuxShellUtils {
 
         environment.add("TERM=xterm-256color");
         environment.add("COLORTERM=truecolor");
+        environment.add(TermuxThemeUtils.isDarkThemeActive(currentPackageContext) ? "COLORFGBG=15;0" : "COLORFGBG=0;15");
 
         try {
             ApplicationInfo applicationInfo = currentPackageContext.getPackageManager().getApplicationInfo(

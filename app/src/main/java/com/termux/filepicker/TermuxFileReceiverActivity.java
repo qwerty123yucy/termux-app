@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Patterns;
 
@@ -14,6 +15,7 @@ import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.TextInputDialogUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_SERVICE;
+import com.termux.shared.theme.TermuxThemeUtils;
 import com.termux.app.TermuxService;
 import com.termux.shared.logger.Logger;
 
@@ -50,6 +52,13 @@ public class TermuxFileReceiverActivity extends Activity {
 
         return Patterns.WEB_URL.matcher(sharedText).matches()
             || Pattern.matches("magnet:\\?xt=urn:btih:.*?", sharedText);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        boolean isDark = TermuxThemeUtils.shouldUseDarkTheme(this, TermuxThemeUtils.resolveNightModeFromContext(this));
+        setTheme(isDark ? R.style.Theme_Termux_Black : R.style.Theme_Termux);
+        super.onCreate(savedInstanceState);
     }
 
     @Override

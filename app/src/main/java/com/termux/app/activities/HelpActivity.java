@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.webkit.WebSettings;
@@ -13,6 +14,7 @@ import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 
 import com.termux.shared.termux.TermuxConstants;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 /** Basic embedded browser for viewing help pages. */
 public final class HelpActivity extends Activity {
@@ -21,9 +23,13 @@ public final class HelpActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        boolean isDark = TermuxThemeUtils.shouldUseDarkTheme(this, TermuxThemeUtils.resolveNightModeFromContext(this));
+        setTheme(isDark ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light_DarkActionBar);
+
         super.onCreate(savedInstanceState);
 
         final RelativeLayout progressLayout = new RelativeLayout(this);
+        progressLayout.setBackgroundColor(isDark ? 0xFF141414 : 0xFFFAF6EE);
         RelativeLayout.LayoutParams lParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lParams.addRule(RelativeLayout.CENTER_IN_PARENT);
         ProgressBar progressBar = new ProgressBar(this);
@@ -35,6 +41,9 @@ public final class HelpActivity extends Activity {
         WebSettings settings = mWebView.getSettings();
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setAppCacheEnabled(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            settings.setForceDark(isDark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
+        }
         setContentView(progressLayout);
         mWebView.clearCache(true);
 

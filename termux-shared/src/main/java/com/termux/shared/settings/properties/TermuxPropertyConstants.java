@@ -224,6 +224,12 @@ public final class TermuxPropertyConstants {
     public static final float IVALUE_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR_MAX = 3;
     public static final float DEFAULT_IVALUE_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR = 1;
 
+    /** Defines the key for minimum WCAG contrast ratio enforced by TerminalRenderer (1.0 disables). */
+    public static final String KEY_TERMINAL_MINIMUM_CONTRAST = "terminal-minimum-contrast";
+    public static final float IVALUE_TERMINAL_MINIMUM_CONTRAST_MIN = 1.0f;
+    public static final float IVALUE_TERMINAL_MINIMUM_CONTRAST_MAX = 21.0f;
+    public static final float DEFAULT_IVALUE_TERMINAL_MINIMUM_CONTRAST = 2.4f;
+
 
 
 
@@ -261,6 +267,10 @@ public final class TermuxPropertyConstants {
 
     /** Defines the key for whether back key will behave as escape key or literal back key */
     public static final String KEY_BACK_KEY_BEHAVIOUR =  "back-key"; // Default: "back-key"
+
+    /** Defines the key for day/night theme mode ("system", "dark"/"true", "light"/"false"). */
+    public static final String KEY_NIGHT_MODE = "night-mode";
+    public static final String DEFAULT_IVALUE_NIGHT_MODE = "system";
 
     public static final String IVALUE_BACK_KEY_BEHAVIOUR_BACK = "back";
     public static final String IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE = "escape";
@@ -355,6 +365,7 @@ public final class TermuxPropertyConstants {
 
         /* float */
         KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR,
+        KEY_TERMINAL_MINIMUM_CONTRAST,
 
         /* Integer */
         KEY_SHORTCUT_CREATE_SESSION,
@@ -367,6 +378,7 @@ public final class TermuxPropertyConstants {
         KEY_DEFAULT_WORKING_DIRECTORY,
         KEY_EXTRA_KEYS,
         KEY_EXTRA_KEYS_STYLE,
+        KEY_NIGHT_MODE,
         KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR,
         KEY_VOLUME_KEYS_BEHAVIOUR
         ));

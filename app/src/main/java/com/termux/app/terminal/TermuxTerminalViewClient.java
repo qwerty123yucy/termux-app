@@ -30,6 +30,7 @@ import com.termux.shared.terminal.TermuxTerminalViewClientBase;
 import com.termux.shared.terminal.io.extrakeys.SpecialButton;
 import com.termux.shared.termux.AndroidUtils;
 import com.termux.shared.termux.TermuxConstants;
+import com.termux.shared.theme.TermuxThemeUtils;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.models.ReportInfo;
 import com.termux.app.models.UserAction;
@@ -147,6 +148,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (mActivity.getTerminalView() != null && mActivity.getProperties() != null) {
             mActivity.getTerminalView().setSoftKeyboardPansMainScreen(
                 mActivity.getProperties().shouldSoftKeyboardPanMainScreen());
+            mActivity.getTerminalView().setMinimumContrast(
+                mActivity.getProperties().getTerminalMinimumContrast());
         }
     }
 
@@ -676,8 +679,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         String text = ShellUtils.getTerminalSessionTranscriptText(session, true, true);
 
         LinkedHashSet<CharSequence> urlSet = UrlUtils.extractUrls(text);
+        int dialogTheme = TermuxThemeUtils.getAlertDialogThemeResId(mActivity.isDarkTheme());
         if (urlSet.isEmpty()) {
-            new AlertDialog.Builder(mActivity).setMessage(R.string.title_select_url_none_found).show();
+            new AlertDialog.Builder(mActivity, dialogTheme).setMessage(R.string.title_select_url_none_found).show();
             return;
         }
 
@@ -685,7 +689,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         Collections.reverse(Arrays.asList(urls)); // Latest first.
 
         // Click to copy url to clipboard:
-        final AlertDialog dialog = new AlertDialog.Builder(mActivity).setItems(urls, (di, which) -> {
+        final AlertDialog dialog = new AlertDialog.Builder(mActivity, dialogTheme).setItems(urls, (di, which) -> {
             String url = (String) urls[which];
             ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
         }).setTitle(R.string.title_select_url_dialog).create();

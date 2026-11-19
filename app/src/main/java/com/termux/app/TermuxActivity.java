@@ -12,8 +12,12 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.content.res.TypedArray;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.ContextMenu;
@@ -23,15 +27,21 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
+import android.widget.Space;
 import android.widget.Toast;
 
 import com.termux.R;
 import com.termux.app.terminal.TermuxActivityRootView;
+import com.termux.app.terminal.ThemeModeDrawable;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.packages.PermissionUtils;
 import com.termux.shared.data.DataUtils;
@@ -49,7 +59,9 @@ import com.termux.app.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.interact.TextInputDialogUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxUtils;
+import com.termux.shared.theme.TermuxThemeUtils;
 import com.termux.shared.view.ViewUtils;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.app.utils.CrashUtils;
@@ -58,7 +70,6 @@ import com.termux.view.TerminalViewClient;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 
@@ -158,6 +169,29 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
     private int mTerminalToolbarDefaultHeight;
 
+    private String mNightMode = TermuxThemeUtils.NIGHT_MODE_SYSTEM;
+    private boolean mIsDarkTheme = true;
+    private boolean mSystemBarsInitialized = false;
+    private int mLastSystemBarBgColor;
+    private int mLastSystemBarNavColor;
+    private ImageButton mThemeToggleButton;
+    private ThemeModeDrawable mThemeModeDrawable;
+
+    private static final int COLOR_LIGHT_DRAWER_BG = 0xFFF3EDE0;
+    private static final int COLOR_DARK_DRAWER_BG = 0xFF141414;
+    private static final int COLOR_LIGHT_DRAWER_TEXT = 0xFF2C2925;
+    private static final int COLOR_DARK_DRAWER_TEXT = 0xFFF2F2F2;
+    private static final int COLOR_LIGHT_ICON_TINT = 0xFF3A352E;
+    private static final int COLOR_DARK_ICON_TINT = 0xFFEAEAEA;
+    private static final int COLOR_LIGHT_TOOLBAR_BG = 0xFFEDE6D6;
+    private static final int COLOR_DARK_TOOLBAR_BG = 0xFF000000;
+    private static final int COLOR_LIGHT_EXTRA_KEY_TEXT = 0xFF2C2925;
+    private static final int COLOR_LIGHT_EXTRA_KEY_ACTIVE_TEXT = 0xFF0F766E;
+    private static final int COLOR_LIGHT_EXTRA_KEY_ACTIVE_BG = 0xFFD8CEBA;
+    private static final int COLOR_DARK_EXTRA_KEY_ACTIVE_BG = 0xFF4A4A4A;
+    private static final int COLOR_LIGHT_INPUT_HINT = 0xFF7D756A;
+    private static final int COLOR_DARK_INPUT_HINT = 0xFF9E9E9E;
+
 
     private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
     private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
@@ -192,6 +226,10 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         // Load termux shared properties
         mProperties = new TermuxAppSharedProperties(this);
 
+        TermuxAppSharedPreferences earlyPrefs = TermuxAppSharedPreferences.build(this);
+        mNightMode = resolveEffectiveNightMode(earlyPrefs);
+        mIsDarkTheme = TermuxThemeUtils.shouldUseDarkTheme(this, mNightMode);
+        TermuxThemeUtils.setDarkThemeActive(mIsDarkTheme);
         setActivityTheme();
 
         super.onCreate(savedInstanceState);
@@ -206,6 +244,10 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
             mIsInvalidState = true;
             return;
         }
+
+        mNightMode = resolveEffectiveNightMode(mPreferences);
+        mIsDarkTheme = TermuxThemeUtils.shouldUseDarkTheme(this, mNightMode);
+        TermuxThemeUtils.setDarkThemeActive(mIsDarkTheme);
 
         setMargins();
 
@@ -224,17 +266,19 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
 
-        setDrawerTheme();
-
         setTermuxTerminalViewAndClients();
 
         setTerminalToolbarView(savedInstanceState);
 
         setSettingsButtonView();
 
+        setThemeToggleButtonView();
+
         setNewSessionButtonView();
 
         setToggleKeyboardView();
+
+        applyTheme(false);
 
         registerForContextMenu(mTerminalView);
 
@@ -261,6 +305,8 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         if (mIsInvalidState) return;
 
         mIsVisible = true;
+
+        refreshThemeIfNeeded(getResources().getConfiguration(), true);
 
         if (mTermuxTerminalSessionClient != null)
             mTermuxTerminalSessionClient.onStart();
@@ -340,6 +386,13 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         saveTerminalToolbarTextInput(savedInstanceState);
     }
 
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (mIsInvalidState) return;
+        refreshThemeIfNeeded(newConfig, true);
+    }
+
 
 
 
@@ -390,6 +443,10 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionClient);
+
+        // Sync active palette to all bound sessions (including sessions restored from background).
+        mTermuxTerminalSessionClient.checkForColors(false);
+        termuxSessionListNotifyUpdated();
     }
 
     @Override
@@ -405,8 +462,46 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
 
 
+    public boolean isDarkTheme() {
+        return mIsDarkTheme;
+    }
+
+    private String resolveEffectiveNightMode(@Nullable TermuxAppSharedPreferences prefs) {
+        String prefMode = prefs != null ? prefs.getNightMode() : null;
+        String propNightMode = mProperties != null ? mProperties.getRawNightModeProperty() : null;
+        String propBlackUi = mProperties != null ? mProperties.getRawUseBlackUIProperty() : null;
+        return TermuxThemeUtils.resolveNightMode(prefMode, propNightMode, propBlackUi);
+    }
+
+    private boolean resolveIsDarkForConfig(@Nullable Configuration config) {
+        if (TermuxThemeUtils.NIGHT_MODE_DARK.equals(mNightMode)) return true;
+        if (TermuxThemeUtils.NIGHT_MODE_LIGHT.equals(mNightMode)) return false;
+        if (config != null) {
+            return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return TermuxThemeUtils.isSystemNightModeEnabled(this);
+    }
+
+    private void refreshThemeIfNeeded(@Nullable Configuration config, boolean notifyMode2031) {
+        boolean newIsDark = resolveIsDarkForConfig(config);
+        if (newIsDark != mIsDarkTheme) {
+            mIsDarkTheme = newIsDark;
+            applyTheme(notifyMode2031);
+        }
+    }
+
+    private void applyTheme(boolean notifyMode2031) {
+        TermuxThemeUtils.setDarkThemeActive(mIsDarkTheme);
+        setActivityTheme();
+        setDrawerTheme();
+        applyTerminalToolbarTheme();
+        if (mTermuxTerminalSessionClient != null) {
+            mTermuxTerminalSessionClient.checkForColors(notifyMode2031);
+        }
+    }
+
     private void setActivityTheme() {
-        if (mProperties.isUsingBlackUI()) {
+        if (mIsDarkTheme) {
             this.setTheme(R.style.Theme_Termux_Black);
         } else {
             this.setTheme(R.style.Theme_Termux);
@@ -414,10 +509,143 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
     }
 
     private void setDrawerTheme() {
-        if (mProperties.isUsingBlackUI()) {
-            findViewById(R.id.left_drawer).setBackgroundColor(ContextCompat.getColor(this,
-                android.R.color.background_dark));
-            ((ImageButton) findViewById(R.id.settings_button)).setColorFilter(Color.WHITE);
+        View leftDrawer = findViewById(R.id.left_drawer);
+        if (leftDrawer != null) {
+            leftDrawer.setBackgroundColor(mIsDarkTheme ? COLOR_DARK_DRAWER_BG : COLOR_LIGHT_DRAWER_BG);
+        }
+
+        int iconTint = mIsDarkTheme ? COLOR_DARK_ICON_TINT : COLOR_LIGHT_ICON_TINT;
+        ImageButton settingsButton = findViewById(R.id.settings_button);
+        if (settingsButton != null) {
+            settingsButton.setColorFilter(iconTint);
+        }
+        if (mThemeModeDrawable != null) {
+            mThemeModeDrawable.setMode(mNightMode);
+            mThemeModeDrawable.setTintColor(iconTint);
+        }
+        if (mThemeToggleButton != null) {
+            mThemeToggleButton.setContentDescription(getThemeModeToastLabel());
+        }
+
+        int buttonTextColor = mIsDarkTheme ? COLOR_DARK_DRAWER_TEXT : COLOR_LIGHT_DRAWER_TEXT;
+        Button toggleKeyboardButton = findViewById(R.id.toggle_keyboard_button);
+        if (toggleKeyboardButton != null) {
+            toggleKeyboardButton.setTextColor(buttonTextColor);
+        }
+        Button newSessionButton = findViewById(R.id.new_session_button);
+        if (newSessionButton != null) {
+            newSessionButton.setTextColor(buttonTextColor);
+        }
+
+        termuxSessionListNotifyUpdated();
+    }
+
+    private void applyTerminalToolbarTheme() {
+        ViewPager toolbar = getTerminalToolbarViewPager();
+        if (toolbar != null) {
+            toolbar.setBackgroundColor(mIsDarkTheme ? COLOR_DARK_TOOLBAR_BG : COLOR_LIGHT_TOOLBAR_BG);
+            EditText input = toolbar.findViewById(R.id.terminal_toolbar_text_input);
+            applyTerminalToolbarTextInputTheme(input);
+        }
+        if (mExtraKeysView != null) {
+            applyExtraKeysTheme(mExtraKeysView, true);
+        }
+    }
+
+    public void applyExtraKeysTheme(@Nullable ExtraKeysView extraKeysView, boolean repaintExisting) {
+        if (extraKeysView == null) return;
+        int textColor = mIsDarkTheme ? ExtraKeysView.DEFAULT_BUTTON_TEXT_COLOR : COLOR_LIGHT_EXTRA_KEY_TEXT;
+        int activeTextColor = mIsDarkTheme ? ExtraKeysView.DEFAULT_BUTTON_ACTIVE_TEXT_COLOR : COLOR_LIGHT_EXTRA_KEY_ACTIVE_TEXT;
+        int bgColor = ExtraKeysView.DEFAULT_BUTTON_BACKGROUND_COLOR;
+        int activeBgColor = mIsDarkTheme ? COLOR_DARK_EXTRA_KEY_ACTIVE_BG : COLOR_LIGHT_EXTRA_KEY_ACTIVE_BG;
+        if (repaintExisting) {
+            extraKeysView.applyButtonColors(textColor, activeTextColor, bgColor, activeBgColor);
+            com.termux.app.terminal.io.TermuxTerminalExtraKeys.syncScrollKeyState(this);
+        } else {
+            extraKeysView.setButtonColors(textColor, activeTextColor, bgColor, activeBgColor);
+        }
+    }
+
+    public void applyTerminalToolbarTextInputTheme(@Nullable EditText editText) {
+        if (editText == null) return;
+        editText.setTextColor(mIsDarkTheme ? Color.WHITE : COLOR_LIGHT_EXTRA_KEY_TEXT);
+        editText.setHintTextColor(mIsDarkTheme ? COLOR_DARK_INPUT_HINT : COLOR_LIGHT_INPUT_HINT);
+    }
+
+    @SuppressWarnings("deprecation")
+    public void updateSystemBarsAndScrollbarForBackground(int bgColor) {
+        Window window = getWindow();
+        if (window == null) return;
+
+        boolean isLightBg = TerminalColors.isLightColor(bgColor);
+        ViewPager toolbar = getTerminalToolbarViewPager();
+        int navBgColor = (toolbar != null && toolbar.getVisibility() == View.VISIBLE)
+            ? (mIsDarkTheme ? COLOR_DARK_TOOLBAR_BG : COLOR_LIGHT_TOOLBAR_BG)
+            : bgColor;
+        if (mSystemBarsInitialized && bgColor == mLastSystemBarBgColor && navBgColor == mLastSystemBarNavColor) {
+            return;
+        }
+        mSystemBarsInitialized = true;
+        mLastSystemBarBgColor = bgColor;
+        mLastSystemBarNavColor = navBgColor;
+        boolean isLightNav = TerminalColors.isLightColor(navBgColor);
+
+        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+            | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(bgColor);
+        window.setNavigationBarColor(navBgColor);
+
+        applySystemBarsAppearance(window, isLightBg, isLightNav);
+        View decor = window.getDecorView();
+        if (!decor.isAttachedToWindow()) {
+            decor.post(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    applySystemBarsAppearance(window, isLightBg, isLightNav);
+                }
+            });
+        }
+
+        if (mTerminalView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            GradientDrawable thumb = new GradientDrawable();
+            thumb.setColor(isLightBg ? 0x552C2925 : 0x66FFFFFF);
+            int widthPx = Math.max(1, Math.round(4f * getResources().getDisplayMetrics().density));
+            thumb.setSize(widthPx, -1);
+            mTerminalView.setVerticalScrollbarThumbDrawable(thumb);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBarsAppearance(@NonNull Window window, boolean isLightStatus, boolean isLightNav) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int appearance = (isLightStatus ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0)
+                    | (isLightNav ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0);
+                controller.setSystemBarsAppearance(appearance,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (isLightStatus) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (isLightNav) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
+    private String getThemeModeToastLabel() {
+        if (TermuxThemeUtils.NIGHT_MODE_LIGHT.equals(mNightMode)) {
+            return "Theme: Day";
+        } else if (TermuxThemeUtils.NIGHT_MODE_DARK.equals(mNightMode)) {
+            return "Theme: Night";
+        } else {
+            return "Theme: Auto (" + (mIsDarkTheme ? "Night" : "Day") + ")";
         }
     }
 
@@ -504,6 +732,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         Logger.showToast(this, (showNow ? getString(R.string.msg_enabling_terminal_toolbar) : getString(R.string.msg_disabling_terminal_toolbar)), true);
         terminalToolbarViewPager.setVisibility(showNow ? View.VISIBLE : View.GONE);
         if (mTerminalView != null) mTerminalView.onToolbarGeometryChanged();
+        if (mTermuxTerminalSessionClient != null) mTermuxTerminalSessionClient.updateBackgroundColor();
         if (showNow && isTerminalToolbarTextInputViewSelected()) {
             // Focus the text input view if just revealed.
             findViewById(R.id.terminal_toolbar_text_input).requestFocus();
@@ -527,6 +756,55 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         settingsButton.setOnClickListener(v -> {
             startActivity(new Intent(this, SettingsActivity.class));
         });
+    }
+
+    private void setThemeToggleButtonView() {
+        ImageButton settingsButton = findViewById(R.id.settings_button);
+        if (settingsButton == null || !(settingsButton.getParent() instanceof LinearLayout)) return;
+
+        LinearLayout header = (LinearLayout) settingsButton.getParent();
+        Space spacer = new Space(this);
+        header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        int sizePx = Math.round(40f * getResources().getDisplayMetrics().density);
+        mThemeModeDrawable = new ThemeModeDrawable();
+        mThemeToggleButton = new ImageButton(this);
+        mThemeToggleButton.setImageDrawable(mThemeModeDrawable);
+        mThemeToggleButton.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        mThemeToggleButton.setPadding(0, 0, 0, 0);
+
+        TypedArray ta = obtainStyledAttributes(new int[]{android.R.attr.selectableItemBackgroundBorderless});
+        int bgRes = ta.getResourceId(0, 0);
+        ta.recycle();
+        if (bgRes != 0) {
+            mThemeToggleButton.setBackgroundResource(bgRes);
+        } else {
+            mThemeToggleButton.setBackground(null);
+        }
+
+        mThemeToggleButton.setOnClickListener(v -> {
+            boolean systemIsDark = TermuxThemeUtils.isSystemNightModeEnabled(this);
+            mNightMode = TermuxThemeUtils.getNextCycleNightMode(mNightMode, systemIsDark);
+            if (mPreferences != null) {
+                mPreferences.setNightMode(mNightMode);
+            }
+            mIsDarkTheme = resolveIsDarkForConfig(getResources().getConfiguration());
+            applyTheme(true);
+            showToast(getThemeModeToastLabel(), false);
+        });
+
+        mThemeToggleButton.setOnLongClickListener(v -> {
+            mNightMode = TermuxThemeUtils.NIGHT_MODE_SYSTEM;
+            if (mPreferences != null) {
+                mPreferences.setNightMode(mNightMode);
+            }
+            mIsDarkTheme = resolveIsDarkForConfig(getResources().getConfiguration());
+            applyTheme(true);
+            showToast(getThemeModeToastLabel(), false);
+            return true;
+        });
+
+        header.addView(mThemeToggleButton, new LinearLayout.LayoutParams(sizePx, sizePx));
     }
 
     private void setNewSessionButtonView() {
@@ -674,7 +952,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
     private void showKillSessionDialog(TerminalSession session) {
         if (session == null) return;
 
-        final AlertDialog.Builder b = new AlertDialog.Builder(this);
+        final AlertDialog.Builder b = new AlertDialog.Builder(this, TermuxThemeUtils.getAlertDialogThemeResId(mIsDarkTheme));
         b.setIcon(android.R.drawable.ic_dialog_alert);
         b.setMessage(R.string.title_confirm_kill_process);
         b.setPositiveButton(android.R.string.yes, (dialog, id) -> {
@@ -703,7 +981,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         } catch (ActivityNotFoundException | IllegalArgumentException e) {
             // The startActivity() call is not documented to throw IllegalArgumentException.
             // However, crash reporting shows that it sometimes does, so catch it here.
-            new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
+            new AlertDialog.Builder(this, TermuxThemeUtils.getAlertDialogThemeResId(mIsDarkTheme)).setMessage(getString(R.string.error_styling_not_installed))
                 .setPositiveButton(R.string.action_styling_install, (dialog, which) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL)))).setNegativeButton(android.R.string.cancel, null).show();
         }
     }
@@ -783,7 +1061,9 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
 
     public void termuxSessionListNotifyUpdated() {
-        mTermuxSessionListViewController.notifyDataSetChanged();
+        if (mTermuxSessionListViewController != null) {
+            mTermuxSessionListViewController.notifyDataSetChanged();
+        }
     }
 
     public boolean isVisible() {
@@ -884,11 +1164,23 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
     }
 
     private void reloadActivityStyling() {
-        if (mProperties!= null) {
+        if (mProperties != null) {
             mProperties.loadTermuxPropertiesFromDisk();
+
+            String propMode = TermuxThemeUtils.normalizeNightMode(mProperties.getRawNightModeProperty());
+            if (propMode != null && mPreferences != null) {
+                mPreferences.setNightMode(propMode);
+            }
+            mNightMode = resolveEffectiveNightMode(mPreferences);
+            mIsDarkTheme = resolveIsDarkForConfig(getResources().getConfiguration());
+            TermuxThemeUtils.setDarkThemeActive(mIsDarkTheme);
+            setActivityTheme();
+            setDrawerTheme();
+            applyTerminalToolbarTheme();
 
             if (mExtraKeysView != null) {
                 mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
+                applyExtraKeysTheme(mExtraKeysView, false);
                 mExtraKeysView.reload(mProperties.getExtraKeysInfo());
                 com.termux.app.terminal.io.TermuxTerminalExtraKeys.syncScrollKeyState(this);
             }
@@ -905,14 +1197,6 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
         if (mTermuxService != null)
             mTermuxService.setTerminalTranscriptRows();
-
-        // To change the activity and drawer theme, activity needs to be recreated.
-        // But this will destroy the activity, and will call the onCreate() again.
-        // We need to investigate if enabling this is wise, since all stored variables and
-        // views will be destroyed and bindService() will be called again. Extra keys input
-        // text will we restored since that has already been implemented. Terminal sessions
-        // and transcripts are also already preserved. Theme does change properly too.
-        // TermuxActivity.this.recreate();
     }
 
 

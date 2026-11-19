@@ -59,46 +59,87 @@ public final class TerminalColorScheme {
         // COLOR_INDEX_DEFAULT_FOREGROUND, COLOR_INDEX_DEFAULT_BACKGROUND and COLOR_INDEX_DEFAULT_CURSOR:
         0xffffffff, 0xff000000, 0xffffffff};
 
+    /**
+     * Eye-friendly Warm Paper light palette overrides for the 16 ANSI colors and default fg/bg/cursor.
+     * Background #FAF6EE (warm paper) paired with #2C2925 (warm ink) for high readability without glare.
+     */
+    private static final int[] DEFAULT_LIGHT_ANSI_COLORS = {
+        // 8 normal ANSI colors:
+        0xff2c2925, // black (warm charcoal)
+        0xffc0392b, // red (crisp crimson)
+        0xff2a7b3f, // green (natural forest green)
+        0xff9e6300, // yellow (warm amber)
+        0xff2463a8, // blue (ink blue)
+        0xff8e3b8a, // magenta (plum)
+        0xff1b7a7a, // cyan (deep teal)
+        0xffe6dfcf, // white (warm linen surface; mapped to slate gray on light default bg)
+        // 8 bright ANSI colors:
+        0xff756e63, // bright black (warm stone, CR >= 4.6)
+        0xffc8372b, // bright red
+        0xff267e3c, // bright green
+        0xff9e5e00, // bright yellow (burnished gold, CR >= 4.8)
+        0xff1d66b5, // bright blue
+        0xff983692, // bright magenta
+        0xff167c7c, // bright cyan
+        0xfffffdf9, // bright white (pure warm white for badges; mapped to warm ink on light default bg)
+    };
+
+    public static final int DEFAULT_LIGHT_FOREGROUND = 0xff2c2925;
+    public static final int DEFAULT_LIGHT_BACKGROUND = 0xfffaf6ee;
+    public static final int DEFAULT_LIGHT_CURSOR = 0xff2c2925;
+
     public final int[] mDefaultColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
     public TerminalColorScheme() {
-        reset();
+        reset(true);
     }
 
-    private void reset() {
+    private void reset(boolean darkTheme) {
         System.arraycopy(DEFAULT_COLORSCHEME, 0, mDefaultColors, 0, TextStyle.NUM_INDEXED_COLORS);
+        if (!darkTheme) {
+            System.arraycopy(DEFAULT_LIGHT_ANSI_COLORS, 0, mDefaultColors, 0, DEFAULT_LIGHT_ANSI_COLORS.length);
+            mDefaultColors[TextStyle.COLOR_INDEX_FOREGROUND] = DEFAULT_LIGHT_FOREGROUND;
+            mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND] = DEFAULT_LIGHT_BACKGROUND;
+            mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = DEFAULT_LIGHT_CURSOR;
+        }
     }
 
     public void updateWith(Properties props) {
-        reset();
-        boolean cursorPropExists = false;
-        for (Map.Entry<Object, Object> entries : props.entrySet()) {
-            String key = (String) entries.getKey();
-            String value = (String) entries.getValue();
-            int colorIndex;
+        updateWith(props, true);
+    }
 
-            if (key.equals("foreground")) {
-                colorIndex = TextStyle.COLOR_INDEX_FOREGROUND;
-            } else if (key.equals("background")) {
-                colorIndex = TextStyle.COLOR_INDEX_BACKGROUND;
-            } else if (key.equals("cursor")) {
-                colorIndex = TextStyle.COLOR_INDEX_CURSOR;
-                cursorPropExists = true;
-            } else if (key.startsWith("color")) {
-                try {
-                    colorIndex = Integer.parseInt(key.substring(5));
-                } catch (NumberFormatException e) {
+    public void updateWith(Properties props, boolean darkTheme) {
+        reset(darkTheme);
+        boolean cursorPropExists = false;
+        if (props != null) {
+            for (Map.Entry<Object, Object> entries : props.entrySet()) {
+                String key = (String) entries.getKey();
+                String value = (String) entries.getValue();
+                int colorIndex;
+
+                if (key.equals("foreground")) {
+                    colorIndex = TextStyle.COLOR_INDEX_FOREGROUND;
+                } else if (key.equals("background")) {
+                    colorIndex = TextStyle.COLOR_INDEX_BACKGROUND;
+                } else if (key.equals("cursor")) {
+                    colorIndex = TextStyle.COLOR_INDEX_CURSOR;
+                    cursorPropExists = true;
+                } else if (key.startsWith("color")) {
+                    try {
+                        colorIndex = Integer.parseInt(key.substring(5));
+                    } catch (NumberFormatException e) {
+                        throw new IllegalArgumentException("Invalid property: '" + key + "'");
+                    }
+                } else {
                     throw new IllegalArgumentException("Invalid property: '" + key + "'");
                 }
-            } else {
-                throw new IllegalArgumentException("Invalid property: '" + key + "'");
+
+                int colorValue = TerminalColors.parse(value);
+                if (colorValue == 0)
+                    throw new IllegalArgumentException("Property '" + key + "' has invalid color: '" + value + "'");
+
+                mDefaultColors[colorIndex] = colorValue;
             }
-
-            int colorValue = TerminalColors.parse(value);
-            if (colorValue == 0)
-                throw new IllegalArgumentException("Property '" + key + "' has invalid color: '" + value + "'");
-
-            mDefaultColors[colorIndex] = colorValue;
         }
 
         if (!cursorPropExists)
@@ -114,12 +155,10 @@ public final class TerminalColorScheme {
      */
     public void setCursorColorForBackground() {
         int backgroundColor = mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
-        int brightness = TerminalColors.getPerceivedBrightnessOfColor(backgroundColor);
-        if (brightness > 0) {
-            if (brightness < 130)
-                mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = 0xffffffff;
-            else
-                mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = 0xff000000;
+        if (TerminalColors.isLightColor(backgroundColor)) {
+            mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = DEFAULT_LIGHT_CURSOR;
+        } else {
+            mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = 0xffffffff;
         }
     }
 

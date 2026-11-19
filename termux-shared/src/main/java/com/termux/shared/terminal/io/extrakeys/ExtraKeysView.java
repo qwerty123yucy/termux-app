@@ -264,6 +264,29 @@ public final class ExtraKeysView extends GridLayout {
         mButtonActiveBackgroundColor = buttonActiveBackgroundColor;
     }
 
+    /**
+     * Update button colors and immediately repaint all existing buttons and special modifier states
+     * without recreating the view hierarchy or losing active/locked modifier states.
+     */
+    public void applyButtonColors(int buttonTextColor, int buttonActiveTextColor, int buttonBackgroundColor, int buttonActiveBackgroundColor) {
+        setButtonColors(buttonTextColor, buttonActiveTextColor, buttonBackgroundColor, buttonActiveBackgroundColor);
+        int childCount = getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            View child = getChildAt(i);
+            if (child instanceof Button) {
+                child.setBackgroundColor(mButtonBackgroundColor);
+                ((Button) child).setTextColor(mButtonTextColor);
+            }
+        }
+        if (mSpecialButtons != null) {
+            for (SpecialButtonState state : mSpecialButtons.values()) {
+                if (state != null) {
+                    state.setIsActive(state.isActive);
+                }
+            }
+        }
+    }
+
 
     /** Get {@link #mButtonTextColor}. */
     public int getButtonTextColor() {

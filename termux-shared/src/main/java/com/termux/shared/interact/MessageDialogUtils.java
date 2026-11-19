@@ -12,6 +12,7 @@ import android.widget.TextView;
 
 import com.termux.shared.R;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 public class MessageDialogUtils {
 
@@ -51,9 +52,11 @@ public class MessageDialogUtils {
                                    final DialogInterface.OnClickListener onNegativeButton,
                                    final DialogInterface.OnDismissListener onDismiss) {
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context, R.style.Theme_AppCompat_Light_Dialog);
+        boolean isDark = TermuxThemeUtils.isDarkThemeActive(context);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context,
+            isDark ? R.style.Theme_AppCompat_Dialog : R.style.Theme_AppCompat_Light_Dialog);
 
-        LayoutInflater inflater = (LayoutInflater) context.getSystemService( Context.LAYOUT_INFLATER_SERVICE );
+        LayoutInflater inflater = LayoutInflater.from(builder.getContext());
         View view = inflater.inflate(R.layout.dialog_show_message, null);
         if (view != null) {
             builder.setView(view);
@@ -63,8 +66,13 @@ public class MessageDialogUtils {
                 titleView.setText(titleText);
 
             TextView messageView = view.findViewById(R.id.dialog_message);
-            if (messageView != null)
+            if (messageView != null) {
                 messageView.setText(messageText);
+                if (isDark) {
+                    messageView.setTextColor(0xFFE6E6E6);
+                    messageView.setLinkTextColor(0xFF80DEEA);
+                }
+            }
         }
 
         if (positiveText == null)
@@ -79,14 +87,14 @@ public class MessageDialogUtils {
 
         AlertDialog dialog = builder.create();
 
+        final int buttonTextColor = isDark ? Color.WHITE : Color.BLACK;
         dialog.setOnShowListener(dialogInterface -> {
-            Logger.logError("dialog");
             Button button = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             if (button != null)
-                button.setTextColor(Color.BLACK);
+                button.setTextColor(buttonTextColor);
             button = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
             if (button != null)
-                button.setTextColor(Color.BLACK);
+                button.setTextColor(buttonTextColor);
         });
 
         dialog.show();

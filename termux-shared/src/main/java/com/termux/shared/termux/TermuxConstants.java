@@ -686,10 +686,30 @@ public final class TermuxConstants {
     /** Termux app and Termux:Styling colors.properties file */
     public static final File TERMUX_COLOR_PROPERTIES_FILE = new File(TERMUX_COLOR_PROPERTIES_FILE_PATH);
 
+    /** Termux app light-mode colors-light.properties file path */
+    public static final String TERMUX_LIGHT_COLOR_PROPERTIES_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/colors-light.properties";
+    /** Termux app light-mode colors-light.properties file */
+    public static final File TERMUX_LIGHT_COLOR_PROPERTIES_FILE = new File(TERMUX_LIGHT_COLOR_PROPERTIES_FILE_PATH);
+
+    /** Termux app dark-mode colors-dark.properties file path */
+    public static final String TERMUX_DARK_COLOR_PROPERTIES_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/colors-dark.properties";
+    /** Termux app dark-mode colors-dark.properties file */
+    public static final File TERMUX_DARK_COLOR_PROPERTIES_FILE = new File(TERMUX_DARK_COLOR_PROPERTIES_FILE_PATH);
+
+    /** Termux app current effective theme marker file ("dark" or "light") */
+    public static final String TERMUX_CURRENT_THEME_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/current-theme";
+    /** Termux app current effective theme marker file */
+    public static final File TERMUX_CURRENT_THEME_FILE = new File(TERMUX_CURRENT_THEME_FILE_PATH);
+
     /** Termux app and Termux:Styling font.ttf file path */
     public static final String TERMUX_FONT_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font.ttf"; // Default: "/data/data/com.termux/files/home/.termux/font.ttf"
     /** Termux app and Termux:Styling font.ttf file */
     public static final File TERMUX_FONT_FILE = new File(TERMUX_FONT_FILE_PATH);
+
+    /** Optional user custom bold/italic/bold-italic terminal font files */
+    public static final File TERMUX_FONT_BOLD_FILE = new File(TERMUX_DATA_HOME_DIR_PATH + "/font-bold.ttf");
+    public static final File TERMUX_FONT_ITALIC_FILE = new File(TERMUX_DATA_HOME_DIR_PATH + "/font-italic.ttf");
+    public static final File TERMUX_FONT_BOLD_ITALIC_FILE = new File(TERMUX_DATA_HOME_DIR_PATH + "/font-bold-italic.ttf");
 
 
     /** Termux app and plugins crash log file path */

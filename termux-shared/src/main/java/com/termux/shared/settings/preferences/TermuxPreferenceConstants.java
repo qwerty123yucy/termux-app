@@ -130,6 +130,11 @@ public final class TermuxPreferenceConstants {
          */
         public static final String KEY_CURRENT_SESSION = "current_session";
 
+        /**
+         * Defines the key for user-selected night mode ("system", "dark", "light"), or unset/null.
+         */
+        public static final String KEY_NIGHT_MODE = "night_mode";
+
 
         /**
          * Defines the key for current log level.

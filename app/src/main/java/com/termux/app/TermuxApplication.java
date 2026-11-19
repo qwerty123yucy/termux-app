@@ -5,6 +5,7 @@ import android.app.Application;
 import com.termux.shared.crash.TermuxCrashUtils;
 import com.termux.shared.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.theme.TermuxThemeUtils;
 
 
 public class TermuxApplication extends Application {
@@ -16,6 +17,10 @@ public class TermuxApplication extends Application {
 
         // Set log level for the app
         setLogLevel();
+
+        // Initialize app-wide day/night mode early for all activities and shell environments
+        String nightMode = TermuxThemeUtils.resolveNightModeFromContext(this);
+        TermuxThemeUtils.setDarkThemeActive(TermuxThemeUtils.shouldUseDarkTheme(this, nightMode));
     }
 
     private void setLogLevel() {

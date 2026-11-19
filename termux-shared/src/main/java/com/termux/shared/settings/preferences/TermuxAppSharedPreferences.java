@@ -183,6 +183,14 @@ public class TermuxAppSharedPreferences {
         SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_CURRENT_SESSION, value, false);
     }
 
+    public String getNightMode() {
+        return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_NIGHT_MODE, null, true);
+    }
+
+    public void setNightMode(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_NIGHT_MODE, value, false);
+    }
+
 
 
     public int getLogLevel() {
