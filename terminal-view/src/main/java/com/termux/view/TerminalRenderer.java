@@ -119,6 +119,7 @@ public final class TerminalRenderer {
             long lastRunStyle = 0;
             boolean lastRunInsideCursor = false;
             boolean lastRunInsideSelection = false;
+            boolean lastRunInsideHyperlink = false;
             int lastRunStartColumn = -1;
             int lastRunStartIndex = 0;
             boolean lastRunFontWidthMismatch = false;
@@ -133,6 +134,7 @@ public final class TerminalRenderer {
                 final int codePointWcWidth = WcWidth.width(codePoint);
                 final boolean insideCursor = (cursorX == column || (codePointWcWidth == 2 && cursorX == column + 1));
                 final boolean insideSelection = column >= selx1 && column <= selx2;
+                final boolean insideHyperlink = lineObject.getHyperlink(column) != 0;
                 final long style = lineObject.getStyle(column);
 
                 // Check if the measured text width for this code point is not the same as that expected by wcwidth().
@@ -143,7 +145,8 @@ public final class TerminalRenderer {
                     currentCharIndex, charsForCodePoint);
                 final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
-                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
+                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection
+                    || insideHyperlink != lastRunInsideHyperlink || fontWidthMismatch || lastRunFontWidthMismatch) {
                     if (column == 0) {
                         // Skip first column as there is nothing to draw, just record the current style.
                     } else {
@@ -156,12 +159,14 @@ public final class TerminalRenderer {
                         }
                         drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
                             lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection,
+                            lastRunInsideHyperlink);
                     }
                     measuredWidthForRun = 0.f;
                     lastRunStyle = style;
                     lastRunInsideCursor = insideCursor;
                     lastRunInsideSelection = insideSelection;
+                    lastRunInsideHyperlink = insideHyperlink;
                     lastRunStartColumn = column;
                     lastRunStartIndex = currentCharIndex;
                     lastRunFontWidthMismatch = fontWidthMismatch;
@@ -184,7 +189,8 @@ public final class TerminalRenderer {
                 invertCursorTextColor = true;
             }
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
-                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection,
+                lastRunInsideHyperlink);
         }
 
         if (hasSubRowOffset) {
@@ -194,7 +200,7 @@ public final class TerminalRenderer {
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
                              int startCharIndex, int runWidthChars, float mes, int cursor, int cursorStyle,
-                             long textStyle, boolean reverseVideo) {
+                             long textStyle, boolean reverseVideo, boolean insideHyperlink) {
         final int rawForeColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         final int rawBackColor = TextStyle.decodeBackColor(textStyle);
@@ -344,6 +350,14 @@ public final class TerminalRenderer {
             canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, drawLeft, baselineY, false, mTextPaint);
 
             if (savedMatrix) canvas.restore();
+
+            // Draw a subtle hairline underline under explicit OSC 8 hyperlinks that do not already carry SGR underline.
+            if (insideHyperlink && !underline && !isGeometricOrWhitespaceRun(text, startCharIndex, runWidthChars)) {
+                float ulThickness = Math.max(1f, mFontLineSpacing * 0.055f);
+                float ulTop = Math.min(y - ulThickness, baselineY + Math.max(1.5f, mFontLineSpacingAndAscent * 0.30f));
+                mTextPaint.setColor((foreColor & 0x00FFFFFF) | 0x60000000);
+                canvas.drawRect(left, ulTop, right, ulTop + ulThickness, mTextPaint);
+            }
 
             // Restore regular paint style so subsequent non-ASCII width measurements in render() stay consistent.
             if (runTypeface != mTypeface) mTextPaint.setTypeface(mTypeface);

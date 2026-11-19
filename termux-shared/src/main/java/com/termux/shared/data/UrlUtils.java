@@ -1,6 +1,9 @@
 package com.termux.shared.data;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -89,16 +92,103 @@ public class UrlUtils {
 
     public static LinkedHashSet<CharSequence> extractUrls(String text) {
         LinkedHashSet<CharSequence> urlSet = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return urlSet;
         Matcher matcher = getUrlMatchRegex().matcher(text);
 
         while (matcher.find()) {
             int matchStart = matcher.start(1);
             int matchEnd = matcher.end();
-            String url = text.substring(matchStart, matchEnd);
-            urlSet.add(url);
+            String url = trimTrailingPunctuation(text.substring(matchStart, matchEnd));
+            if (!url.isEmpty()) {
+                urlSet.add(url);
+            }
         }
 
         return urlSet;
+    }
+
+    /**
+     * Extracts the URL covering {@code offset} inside {@code text}, or {@code null} if the offset
+     * does not fall inside any matched URL.
+     */
+    public static String extractUrlAtOffset(String text, int offset) {
+        if (text == null || text.isEmpty() || offset < 0 || offset >= text.length()) return null;
+        Matcher matcher = getUrlMatchRegex().matcher(text);
+
+        while (matcher.find()) {
+            int matchStart = matcher.start(1);
+            int matchEnd = matcher.end();
+            String trimmed = trimTrailingPunctuation(text.substring(matchStart, matchEnd));
+            int trimmedEnd = matchStart + trimmed.length();
+            if (!trimmed.isEmpty() && offset >= matchStart && offset < trimmedEnd) {
+                return trimmed;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Strips unmatched closing delimiters (e.g. the trailing {@code )} of {@code (https://example.com)})
+     * and trailing sentence punctuation while preserving balanced parentheses inside URLs such as
+     * Wikipedia paths ({@code https://en.wikipedia.org/wiki/Foo_(bar)}).
+     */
+    public static String trimTrailingPunctuation(String url) {
+        if (url == null || url.isEmpty()) return "";
+        int end = url.length();
+        while (end > 0) {
+            char c = url.charAt(end - 1);
+            if (c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '\'' || c == '"' || c == '`') {
+                end--;
+            } else if (c == ')') {
+                if (countChar(url, end, ')') > countChar(url, end, '(')) {
+                    end--;
+                } else {
+                    break;
+                }
+            } else if (c == ']') {
+                if (countChar(url, end, ']') > countChar(url, end, '[')) {
+                    end--;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        return url.substring(0, end);
+    }
+
+    private static int countChar(String s, int endExclusive, char target) {
+        int count = 0;
+        for (int i = 0; i < endExclusive; i++) {
+            if (s.charAt(i) == target) count++;
+        }
+        return count;
+    }
+
+    /**
+     * If {@code url} is a {@code file://} URI, returns a clean human-usable path (preserving any
+     * {@code #L...} line fragment); otherwise returns {@code null}.
+     */
+    public static String extractLocalFilePath(String url) {
+        if (url == null) return null;
+        if (!url.toLowerCase(Locale.ROOT).startsWith("file://")) return null;
+        String rest = url.substring("file://".length());
+        if (rest.toLowerCase(Locale.ROOT).startsWith("localhost/")) {
+            rest = rest.substring("localhost".length());
+        }
+        int hashIdx = rest.indexOf('#');
+        String rawPath = (hashIdx >= 0) ? rest.substring(0, hashIdx) : rest;
+        String fragment = (hashIdx >= 0) ? rest.substring(hashIdx) : "";
+        String decodedPath = rawPath;
+        try {
+            // URLDecoder turns '+' into space; protect literal '+' in file paths first.
+            decodedPath = URLDecoder.decode(rawPath.replace("+", "%2B"), StandardCharsets.UTF_8.name());
+        } catch (Exception ignored) {
+            // Fall back to raw path if malformed percent-encoding.
+        }
+        return decodedPath.isEmpty() ? null : (decodedPath + fragment);
     }
 
 }

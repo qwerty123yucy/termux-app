@@ -28,6 +28,12 @@ public interface TerminalViewClient {
      */
     void onSingleTapUp(MotionEvent e);
 
+    /**
+     * Returns true if a tap at {@code e} hits a clickable link and should be consumed by the client
+     * instead of forwarding a synthetic mouse click to a mouse-tracking application.
+     */
+    boolean shouldConsumeTapForLink(MotionEvent e);
+
     boolean shouldBackButtonBeMappedToEscape();
 
     boolean shouldEnforceCharBasedInput();

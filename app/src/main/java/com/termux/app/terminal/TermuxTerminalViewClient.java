@@ -46,11 +46,13 @@ import com.termux.terminal.KeyHandler;
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TerminalUrlExtractor;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 
 import androidx.drawerlayout.widget.DrawerLayout;
 
@@ -71,6 +73,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     private boolean mTerminalCursorBlinkerStateAlreadySet;
 
     private static final String LOG_TAG = "TermuxTerminalViewClient";
+    // Kept in Java (matching custom theme strings) so offline DEX builds and full Gradle builds stay identical.
+    private static final String TITLE_SELECT_URL_DIALOG = "Tap URL to open or long press to copy";
+    private static final String MSG_FILE_PATH_COPIED = "File path copied to clipboard";
 
     public TermuxTerminalViewClient(TermuxActivity activity, TermuxTerminalSessionClient termuxTerminalSessionClient) {
         this.mActivity = activity;
@@ -184,20 +189,68 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
 
 
+    private String resolveTapUrl(MotionEvent e) {
+        if (e == null || !mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) return null;
+        TerminalSession session = mActivity.getCurrentSession();
+        if (session == null) return null;
+        TerminalEmulator term = session.getEmulator();
+        if (term == null || mActivity.getTerminalView() == null) return null;
+
+        int[] columnAndRow = mActivity.getTerminalView().getColumnAndRow(e, true);
+        TerminalUrlExtractor.TapLinkCandidate candidate =
+            TerminalUrlExtractor.extractTapCandidate(term, columnAndRow[0], columnAndRow[1]);
+        if (candidate == null || candidate.text == null || candidate.text.isEmpty()) return null;
+        if (candidate.isOsc8) return candidate.text;
+        return UrlUtils.extractUrlAtOffset(candidate.text, candidate.tapOffset);
+    }
+
+    private static boolean isSafeOpenableUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://")
+            || lower.startsWith("https://")
+            || lower.startsWith("mailto:")
+            || lower.startsWith("tel:")
+            || lower.startsWith("ftp://")
+            || lower.startsWith("ftps://")
+            || lower.startsWith("ssh://")
+            || lower.startsWith("sftp://")
+            || lower.startsWith("git://")
+            || lower.startsWith("ws://")
+            || lower.startsWith("wss://");
+    }
+
+    private void openOrHandleUrl(String url) {
+        if (url == null || url.isEmpty()) return;
+        String localPath = UrlUtils.extractLocalFilePath(url);
+        if (localPath != null) {
+            ShareUtils.copyTextToClipboard(mActivity, localPath, MSG_FILE_PATH_COPIED);
+            return;
+        }
+        if (isSafeOpenableUrl(url)) {
+            ShareUtils.openURL(mActivity, url);
+        } else {
+            ShareUtils.copyTextToClipboard(mActivity, url,
+                mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
+        }
+    }
+
+    @Override
+    public boolean shouldConsumeTapForLink(MotionEvent e) {
+        return resolveTapUrl(e) != null;
+    }
+
     @Override
     public void onSingleTapUp(MotionEvent e) {
-        TerminalEmulator term = mActivity.getCurrentSession().getEmulator();
+        TerminalSession session = mActivity.getCurrentSession();
+        if (session == null) return;
+        TerminalEmulator term = session.getEmulator();
+        if (term == null) return;
 
-        if (mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
-            int[] columnAndRow = mActivity.getTerminalView().getColumnAndRow(e, true);
-            String wordAtTap = term.getScreen().getWordAtLocation(columnAndRow[0], columnAndRow[1]);
-            LinkedHashSet<CharSequence> urlSet = UrlUtils.extractUrls(wordAtTap);
-
-            if (!urlSet.isEmpty()) {
-                String url = (String) urlSet.iterator().next();
-                ShareUtils.openURL(mActivity, url);
-                return;
-            }
+        String url = resolveTapUrl(e);
+        if (url != null) {
+            openOrHandleUrl(url);
+            return;
         }
 
         if (!term.isMouseTrackingActive() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
@@ -675,10 +728,26 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public void showUrlSelection() {
         TerminalSession session = mActivity.getCurrentSession();
         if (session == null) return;
+        TerminalEmulator term = session.getEmulator();
+        if (term == null) return;
 
-        String text = ShellUtils.getTerminalSessionTranscriptText(session, true, true);
+        LinkedHashSet<CharSequence> urlSet = new LinkedHashSet<>();
+        List<TerminalUrlExtractor.TranscriptLinkEntry> entries = TerminalUrlExtractor.collectTranscriptLinks(term);
+        for (int i = 0; i < entries.size(); i++) {
+            TerminalUrlExtractor.TranscriptLinkEntry entry = entries.get(i);
+            if (entry.isOsc8) {
+                if (entry.text != null && !entry.text.isEmpty()) {
+                    urlSet.remove(entry.text);
+                    urlSet.add(entry.text);
+                }
+            } else {
+                for (CharSequence extracted : UrlUtils.extractUrls(entry.text)) {
+                    urlSet.remove(extracted);
+                    urlSet.add(extracted);
+                }
+            }
+        }
 
-        LinkedHashSet<CharSequence> urlSet = UrlUtils.extractUrls(text);
         int dialogTheme = TermuxThemeUtils.getAlertDialogThemeResId(mActivity.isDarkTheme());
         if (urlSet.isEmpty()) {
             new AlertDialog.Builder(mActivity, dialogTheme).setMessage(R.string.title_select_url_none_found).show();
@@ -688,19 +757,19 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         final CharSequence[] urls = urlSet.toArray(new CharSequence[0]);
         Collections.reverse(Arrays.asList(urls)); // Latest first.
 
-        // Click to copy url to clipboard:
+        // Single tap opens URL directly in browser (or copies local file:// path):
         final AlertDialog dialog = new AlertDialog.Builder(mActivity, dialogTheme).setItems(urls, (di, which) -> {
             String url = (String) urls[which];
-            ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
-        }).setTitle(R.string.title_select_url_dialog).create();
+            openOrHandleUrl(url);
+        }).setTitle(TITLE_SELECT_URL_DIALOG).create();
 
-        // Long press to open URL:
+        // Long press copies URL to clipboard:
         dialog.setOnShowListener(di -> {
-            ListView lv = dialog.getListView(); // this is a ListView with your "buds" in it
+            ListView lv = dialog.getListView();
             lv.setOnItemLongClickListener((parent, view, position, id) -> {
                 dialog.dismiss();
                 String url = (String) urls[position];
-                ShareUtils.openURL(mActivity, url);
+                ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
                 return true;
             });
         });
