@@ -6,7 +6,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
-import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
 import android.text.TextUtils;
@@ -468,50 +467,16 @@ public class TermuxTerminalSessionClient extends TermuxTerminalSessionClientBase
     public void checkForFontAndColors() {
         checkForColors(true);
         try {
-            File fontFile = TermuxConstants.TERMUX_FONT_FILE;
-            Typeface regular;
-            Typeface bold = null;
-            Typeface italic = null;
-            Typeface boldItalic = null;
-
-            if (fontFile.exists() && fontFile.length() > 0) {
-                regular = Typeface.createFromFile(fontFile);
-                bold = loadOptionalFontFile(TermuxConstants.TERMUX_FONT_BOLD_FILE);
-                italic = loadOptionalFontFile(TermuxConstants.TERMUX_FONT_ITALIC_FILE);
-                boldItalic = loadOptionalFontFile(TermuxConstants.TERMUX_FONT_BOLD_ITALIC_FILE);
-            } else {
-                regular = loadBundledAssetFont("fonts/JetBrainsMonoNL-Regular.ttf");
-                if (regular != null) {
-                    bold = loadBundledAssetFont("fonts/JetBrainsMonoNL-Bold.ttf");
-                    italic = loadBundledAssetFont("fonts/JetBrainsMonoNL-Italic.ttf");
-                    boldItalic = loadBundledAssetFont("fonts/JetBrainsMonoNL-BoldItalic.ttf");
-                } else {
-                    regular = Typeface.MONOSPACE;
-                }
-            }
-
-            mActivity.getTerminalView().setTypefaces(regular, bold, italic, boldItalic);
+            TerminalFontLoader.FontSet fonts = TerminalFontLoader.load(
+                mActivity.getAssets(),
+                TermuxConstants.TERMUX_FONT_FILE,
+                TermuxConstants.TERMUX_FONT_BOLD_FILE,
+                TermuxConstants.TERMUX_FONT_ITALIC_FILE,
+                TermuxConstants.TERMUX_FONT_BOLD_ITALIC_FILE
+            );
+            mActivity.getTerminalView().setTypefaces(fonts.regular, fonts.bold, fonts.italic, fonts.boldItalic);
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Error loading font in checkForFontAndColors()", e);
-        }
-    }
-
-    private Typeface loadOptionalFontFile(File fontFile) {
-        if (fontFile == null || !fontFile.exists() || fontFile.length() <= 0) return null;
-        try {
-            return Typeface.createFromFile(fontFile);
-        } catch (Exception e) {
-            Logger.logWarn(LOG_TAG, "Unable to load optional font " + fontFile.getAbsolutePath() + ": " + e.getMessage());
-            return null;
-        }
-    }
-
-    private Typeface loadBundledAssetFont(String assetPath) {
-        try {
-            return Typeface.createFromAsset(mActivity.getAssets(), assetPath);
-        } catch (Exception e) {
-            Logger.logVerbose(LOG_TAG, "Bundled asset font unavailable (" + assetPath + "): " + e.getMessage());
-            return null;
         }
     }
 
