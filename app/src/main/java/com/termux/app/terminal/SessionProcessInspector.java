@@ -30,6 +30,7 @@ public final class SessionProcessInspector {
     static final String TERMUX_USR_BIN = "/data/data/com.termux/files/usr/bin";
     static final String STORAGE_EMULATED_0 = "/storage/emulated/0";
     static final String PROOT_LABEL_FALLBACK = "proot";
+    static final String VROOT_LABEL_FALLBACK = "vroot";
 
     private static final int MAX_STAT_BYTES = 4096;
     private static final int MAX_CMDLINE_BYTES = 16384;
@@ -150,6 +151,9 @@ public final class SessionProcessInspector {
         @Nullable
         String readCwd(int pid);
 
+        @Nullable
+        String readExe(int pid);
+
         @NonNull
         int[] listPids();
     }
@@ -225,13 +229,18 @@ public final class SessionProcessInspector {
                     targetComm = nonEmpty(cache.getComm(targetPid), targetStat.comm);
                 }
             } else {
-                String label = extractProotLabel(targetArgs, cache.getCwd(targetPid));
-                String display = PROOT_LABEL_FALLBACK.equals(label) ? PROOT_LABEL_FALLBACK : "proot (" + label + ")";
+                String runtime = isVrootProcess(targetComm, targetArgs) ? VROOT_LABEL_FALLBACK : PROOT_LABEL_FALLBACK;
+                String label = extractContainerLabel(targetArgs, cache.getCwd(targetPid), runtime);
+                String display = runtime.equals(label) ? runtime : runtime + " (" + label + ")";
                 return new SessionProcessInfo(null, display, null, false);
             }
         }
 
         String prootLabel = detectAncestorProotLabel(targetPid, shellPid, cache);
+        if (prootLabel == null && isVrootExecutable(cache.getExe(targetPid))) {
+            String distro = extractProotDistroName(cache.getCwd(targetPid));
+            prootLabel = (distro != null) ? distro : VROOT_LABEL_FALLBACK;
+        }
         boolean inProot = prootLabel != null;
 
         FormattedCommand formatted = formatCommand(targetArgs, targetComm, inProot);
@@ -313,7 +322,8 @@ public final class SessionProcessInspector {
             List<String> parentArgs = cache.getArgs(ppid);
             String parentComm = nonEmpty(cache.getComm(ppid), parentStat.comm);
             if (isProotProcess(parentComm, parentArgs)) {
-                return extractProotLabel(parentArgs, cache.getCwd(ppid));
+                String fallback = isVrootProcess(parentComm, parentArgs) ? VROOT_LABEL_FALLBACK : PROOT_LABEL_FALLBACK;
+                return extractContainerLabel(parentArgs, cache.getCwd(ppid), fallback);
             }
             if (ppid == stopPid) break;
             currentPid = ppid;
@@ -322,16 +332,36 @@ public final class SessionProcessInspector {
     }
 
     static boolean isProotProcess(@Nullable String comm, @NonNull List<String> args) {
-        if ("proot".equals(comm)) return true;
+        if ("proot".equals(comm) || "vroot".equals(comm)) return true;
         if (!args.isEmpty()) {
             String first = extractBasenameIfPath(stripLeadingDash(args.get(0)));
-            return "proot".equals(first);
+            return "proot".equals(first) || "vroot".equals(first);
         }
         return false;
     }
 
+    private static boolean isVrootProcess(@Nullable String comm, @NonNull List<String> args) {
+        if ("vroot".equals(comm)) return true;
+        if (!args.isEmpty()) {
+            String first = extractBasenameIfPath(stripLeadingDash(args.get(0)));
+            return "vroot".equals(first);
+        }
+        return false;
+    }
+
+    private static boolean isVrootExecutable(@Nullable String exePath) {
+        if (exePath == null || exePath.isEmpty()) return false;
+        return "vroot".equals(extractBasenameIfPath(exePath.trim()));
+    }
+
     @NonNull
     static String extractProotLabel(@NonNull List<String> prootArgs, @Nullable String prootCwd) {
+        return extractContainerLabel(prootArgs, prootCwd, PROOT_LABEL_FALLBACK);
+    }
+
+    @NonNull
+    static String extractContainerLabel(@NonNull List<String> prootArgs, @Nullable String prootCwd,
+                                        @NonNull String fallbackLabel) {
         // 1. Prefer explicit proot-distro container/rootfs path markers.
         for (String arg : prootArgs) {
             String distro = extractProotDistroName(arg);
@@ -359,7 +389,7 @@ public final class SessionProcessInspector {
             if (distro != null) return distro;
         }
 
-        return PROOT_LABEL_FALLBACK;
+        return fallbackLabel;
     }
 
     @Nullable
@@ -400,6 +430,11 @@ public final class SessionProcessInspector {
 
         int slash = trimmed.lastIndexOf('/');
         String base = (slash >= 0) ? trimmed.substring(slash + 1) : trimmed;
+        if ("rootfs".equals(base) && slash > 0) {
+            String parent = trimmed.substring(0, slash);
+            int pSlash = parent.lastIndexOf('/');
+            base = (pSlash >= 0) ? parent.substring(pSlash + 1) : parent;
+        }
         if (base.endsWith("-rootfs") && base.length() > "-rootfs".length()) {
             base = base.substring(0, base.length() - "-rootfs".length());
         } else if (base.endsWith("-fs") && base.length() > "-fs".length()) {
@@ -853,6 +888,7 @@ public final class SessionProcessInspector {
         private final Map<Integer, List<String>> mArgs = new HashMap<>();
         private final Map<Integer, String> mComms = new HashMap<>();
         private final Map<Integer, String> mCwds = new HashMap<>();
+        private final Map<Integer, String> mExes = new HashMap<>();
         private List<ProcStat> mAllStats;
 
         ScanCache(@NonNull ProcReader reader) {
@@ -897,6 +933,16 @@ public final class SessionProcessInspector {
             String cwd = mReader.readCwd(pid);
             mCwds.put(pid, cwd);
             return cwd;
+        }
+
+        @Nullable
+        String getExe(int pid) {
+            if (mExes.containsKey(pid)) {
+                return mExes.get(pid);
+            }
+            String exe = mReader.readExe(pid);
+            mExes.put(pid, exe);
+            return exe;
         }
 
         @NonNull
@@ -961,6 +1007,24 @@ public final class SessionProcessInspector {
                 }
             } catch (IOException | SecurityException ignored) {
                 // Process may have exited or cwd may be inaccessible.
+            }
+            return null;
+        }
+
+        @Nullable
+        @Override
+        public String readExe(int pid) {
+            String path = "/proc/" + pid + "/exe";
+            try {
+                String target = android.system.Os.readlink(path);
+                if (target != null && !target.isEmpty() && !path.equals(target)) {
+                    if (target.endsWith(" (deleted)")) {
+                        target = target.substring(0, target.length() - " (deleted)".length());
+                    }
+                    return target.isEmpty() ? null : target;
+                }
+            } catch (Throwable ignored) {
+                // Process may have exited or exe symlink may be inaccessible.
             }
             return null;
         }

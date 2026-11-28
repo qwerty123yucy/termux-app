@@ -21,11 +21,13 @@ public class SessionProcessInspectorTest {
         final byte[] cmdline;
         final String comm;
         final String cwd;
+        final String exe;
 
-        FakeProc(int pid, String comm, char state, int ppid, int pgrp, int tpgid, String cwd, String... argv) {
+        FakeProc(int pid, String comm, char state, int ppid, int pgrp, int tpgid, String cwd, String exe, String... argv) {
             this.stat = pid + " (" + comm + ") " + state + " " + ppid + " " + pgrp + " " + ppid + " 34816 " + tpgid + " 4194304";
             this.comm = comm;
             this.cwd = cwd;
+            this.exe = exe;
             if (argv == null || argv.length == 0) {
                 this.cmdline = new byte[0];
             } else {
@@ -42,7 +44,12 @@ public class SessionProcessInspectorTest {
         private final Map<Integer, FakeProc> procs = new HashMap<>();
 
         FakeProcReader add(int pid, String comm, char state, int ppid, int pgrp, int tpgid, String cwd, String... argv) {
-            procs.put(pid, new FakeProc(pid, comm, state, ppid, pgrp, tpgid, cwd, argv));
+            procs.put(pid, new FakeProc(pid, comm, state, ppid, pgrp, tpgid, cwd, null, argv));
+            return this;
+        }
+
+        FakeProcReader addWithExe(int pid, String comm, char state, int ppid, int pgrp, int tpgid, String cwd, String exe, String... argv) {
+            procs.put(pid, new FakeProc(pid, comm, state, ppid, pgrp, tpgid, cwd, exe, argv));
             return this;
         }
 
@@ -68,6 +75,12 @@ public class SessionProcessInspectorTest {
         public String readCwd(int pid) {
             FakeProc p = procs.get(pid);
             return p == null ? null : p.cwd;
+        }
+
+        @Override
+        public String readExe(int pid) {
+            FakeProc p = procs.get(pid);
+            return p == null ? null : p.exe;
         }
 
         @Override
@@ -241,6 +254,67 @@ public class SessionProcessInspectorTest {
         Assert.assertEquals("proot", info.prootLabel);
         Assert.assertEquals("agy", info.command);
         Assert.assertEquals("proot · agy", info.toDisplayString());
+    }
+
+    @Test
+    public void testVrootDebianSessionAndStartupFallback() {
+        String[] vrootArgs = new String[]{
+            "/data/data/com.termux/files/usr/bin/vroot",
+            "--kill-on-exit", "--strict-id0", "-l",
+            "-r", "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/debian/rootfs",
+            "-w", "/root",
+            "--", "/bin/bash", "--noprofile", "--norc", "-c", "exec /bin/bash -i", "bash"
+        };
+
+        FakeProcReader reader = new FakeProcReader()
+            .add(500, "bash", 'S', 1, 500, 530, "/data/data/com.termux/files/home", "/data/data/com.termux/files/usr/bin/bash", "-l")
+            .add(510, "vroot", 'S', 500, 510, 530, "/data/data/com.termux/files/home", vrootArgs)
+            .addWithExe(520, "bash", 'S', 510, 520, 530,
+                "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/debian/rootfs/root",
+                "/data/data/com.termux/files/usr/bin/vroot",
+                "/bin/bash", "-i")
+            .addWithExe(530, "agy", 'S', 520, 530, 530,
+                "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/debian/rootfs/root/vroot",
+                "/data/data/com.termux/files/usr/bin/vroot",
+                "agy");
+
+        SessionProcessInfo info = SessionProcessInspector.inspectSession(500, reader);
+        Assert.assertNotNull(info);
+        Assert.assertEquals("debian", info.prootLabel);
+        Assert.assertEquals("agy", info.command);
+        Assert.assertNull(info.cwdDetail);
+        Assert.assertEquals("debian · agy", info.toDisplayString());
+
+        FakeProcReader startingReader = new FakeProcReader()
+            .add(600, "bash", 'S', 1, 600, 610, "/data/data/com.termux/files/home", "bash")
+            .add(610, "vroot", 'S', 600, 610, 610, "/", "/data/data/com.termux/files/usr/bin/vroot", "--kill-on-exit", "-r", "/data/containers/arch/rootfs");
+
+        SessionProcessInfo starting = SessionProcessInspector.inspectSession(600, startingReader);
+        Assert.assertNotNull(starting);
+        Assert.assertNull(starting.prootLabel);
+        Assert.assertEquals("vroot (arch)", starting.command);
+
+        // Direct vroot invocation without --kill-on-exit (no separate vroot supervisor parent; detected via /proc/<pid>/exe)
+        FakeProcReader directVrootReader = new FakeProcReader()
+            .add(700, "bash", 'S', 1, 700, 720, "/data/data/com.termux/files/home", "/data/data/com.termux/files/usr/bin/bash", "-l")
+            .addWithExe(710, "bash", 'S', 700, 710, 720,
+                "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/debian/rootfs/root",
+                "/data/data/com.termux/files/usr/bin/vroot",
+                "/bin/bash", "-i")
+            .addWithExe(720, "agy", 'S', 710, 720, 720,
+                "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/debian/rootfs/root",
+                "/data/data/com.termux/files/usr/bin/vroot",
+                "agy")
+            .add(800, "bash", 'S', 1, 800, 810, "/data/data/com.termux/files/home", "bash")
+            .addWithExe(810, "sh", 'S', 800, 810, 810, "/data/custom", "/data/data/com.termux/files/usr/bin/vroot", "/bin/sh");
+
+        SessionProcessInfo directDebian = SessionProcessInspector.inspectSession(700, directVrootReader);
+        Assert.assertNotNull(directDebian);
+        Assert.assertEquals("debian · agy", directDebian.toDisplayString());
+
+        SessionProcessInfo directGeneric = SessionProcessInspector.inspectSession(800, directVrootReader);
+        Assert.assertNotNull(directGeneric);
+        Assert.assertEquals("vroot · sh", directGeneric.toDisplayString());
     }
 
     @Test
